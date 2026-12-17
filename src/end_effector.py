@@ -2,7 +2,7 @@
 import numpy as np
 
 # Tool dimensions (metres)
-TOOL_LENGTH = 0.12
+TOOL_LENGTH = 0.10
 
 # Parallel-jaw gripper dimensions
 GRIPPER_OPENING = 0.14

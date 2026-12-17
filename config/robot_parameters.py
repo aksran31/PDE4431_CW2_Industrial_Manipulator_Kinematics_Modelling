@@ -5,9 +5,9 @@ import numpy as np
 BASE_HEIGHT = 0.30
 
 # Robot link lengths (metres)
-L1 = 0.6
-L2 = 0.8
-L3 = 0.8
+L1 = 0.7
+L2 = 0.6
+L3 = 0.6
 
 # Joint order:
 # q1 = vertical prismatic joint
@@ -43,9 +43,9 @@ OBJECTS = {
 # Three shelves arranged as a vertical storage rack.
 # Coordinates represent the TOP surface of each shelf.
 SHELVES = {
-    "Shelf 1": np.array([0.95, 0.25, 0.55]),
-    "Shelf 2": np.array([0.95, 0.25, 0.95]),
-    "Shelf 3": np.array([0.95, 0.25, 1.35])
+    "Shelf 1": np.array([0.25, 0, 0.55]),
+    "Shelf 2": np.array([0.55, 0, 0.95]),
+    "Shelf 3": np.array([0.95, 0, 1.35])
 }
 
 # Workpiece dimensions

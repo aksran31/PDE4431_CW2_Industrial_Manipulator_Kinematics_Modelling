@@ -110,3 +110,9 @@ YouTube link: *Add your unlisted or public demonstration video here.*
 
 PDE4431 - Industrial Manipulator Kinematics Modelling  
 Coursework 2 - December 2026
+
+
+Link length
+Placement of box on floor or board
+Number of joints [3R 1P or 2R 2P]
+DH value - Configuration - in video - 3min
