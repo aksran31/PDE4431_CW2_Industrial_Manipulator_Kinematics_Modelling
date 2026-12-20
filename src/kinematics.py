@@ -33,3 +33,27 @@ def forward_kinematics(q):
 
 def tcp_position(q):
     return forward_kinematics(q)[-1][:3, 3]
+
+
+# ---------------- inverse kinematics ----------------
+from config.robot_parameters import Q_MIN, Q_MAX
+
+
+def within_limits(q):
+    return bool(np.all(q >= Q_MIN - 1e-9) and np.all(q <= Q_MAX + 1e-9))
+
+
+def inverse_kinematics(p):
+    # closed form - read straight off the FK equations:
+    #   x = (0.40 + q3) cos q1,  y = (0.40 + q3) sin q1,  z = q2
+    x, y, z = p
+    q1 = np.arctan2(y, x)                 # turn the base to face the target
+    q2 = z                                # lift: TCP height is q2 exactly
+    q3 = np.hypot(x, y) - ARM_BASE        # telescope: reach minus the fixed arm
+    # wrist roll: x4 points at (q1 + 90 deg - q4) seen from above, because z4 points down.
+    # q4 = q1 keeps x4 along world +y, so the fingers stay square to the cube faces
+    q4 = q1
+    q = np.array([q1, q2, q3, q4])
+    if not within_limits(q):
+        raise ValueError(f"target {np.round(p, 3)} is out of reach -> q = {np.round(q, 3)}")
+    return q
