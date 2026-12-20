@@ -1,57 +1,11 @@
-
+# R-P-P-R cylindrical robot - dimensions in metres, angles in radians
 import numpy as np
 
-# Robot dimensions (metres)
-BASE_HEIGHT = 0.30
+PEDESTAL = 0.30      # d1: base pedestal that holds the yaw bearing (J1)
+ARM_BASE = 0.40      # fixed part of the arm, so reach d3 = 0.40 + q3
+DROP = 0.30          # d4: wrist post 0.20 + gripper 0.10, down to the TCP
 
-# Robot link lengths (metres)
-L1 = 0.7
-L2 = 0.6
-L3 = 0.6
-
-# Joint order:
-# q1 = vertical prismatic joint
-# q2 = base rotation
-# q3 = shoulder rotation
-# q4 = elbow rotation
-# q5 = wrist rotation
-
-JOINT_LOWER = np.array([
-    0.0,
-    -np.pi,
-    -np.pi,
-    -np.pi,
-    -np.pi
-], dtype=float)
-
-JOINT_UPPER = np.array([
-    1.10,
-    np.pi,
-    np.pi,
-    np.pi,
-    np.pi
-], dtype=float)
-
-# Three objects arranged in front of the robot.
-# Coordinates represent the CENTRE of each cube.
-OBJECTS = {
-    "Object A": np.array([0.55, -0.35, 0.04]),
-    "Object B": np.array([0.80, -0.35, 0.04]),
-    "Object C": np.array([1.05, -0.35, 0.04])
-}
-
-# Three shelves arranged as a vertical storage rack.
-# Coordinates represent the TOP surface of each shelf.
-SHELVES = {
-    "Shelf 1": np.array([0.25, 0, 0.55]),
-    "Shelf 2": np.array([0.55, 0, 0.95]),
-    "Shelf 3": np.array([0.95, 0, 1.35])
-}
-
-# Workpiece dimensions
-OBJECT_SIZE = 0.08
-
-# Shelf dimensions
-SHELF_WIDTH = 0.48
-SHELF_DEPTH = 0.38
-SHELF_THICKNESS = 0.04
+# joint order: q1 base yaw [rad], q2 lift [m], q3 telescope [m], q4 wrist roll [rad]
+JOINT_TYPES = ["R", "P", "P", "R"]
+Q_MIN = np.array([np.radians(-170), 0.00, 0.00, np.radians(-180)])
+Q_MAX = np.array([np.radians(170),  1.70, 0.80, np.radians(180)])
