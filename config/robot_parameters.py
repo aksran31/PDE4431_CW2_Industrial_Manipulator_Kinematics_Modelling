@@ -37,6 +37,6 @@ def shelf_yaw(shelf):
 
 
 def place_point(shelf):
-    # where the cube centre ends up when it sits on that shelf
+    # where the cube centre is released: 5 mm above the shelf surface, so it never scrapes it
     x, y, h = SHELVES[shelf]
-    return np.array([x, y, h + CUBE / 2])
+    return np.array([x, y, h + CUBE / 2 + 0.005])

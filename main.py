@@ -62,6 +62,21 @@ def run_task(_=None):
     st["queue"] = move_to(st["q"], scene_start(), "moving to start", 0.0, 1.2) + plan_task()
 
 
+best = {}
+
+
+def run_best(_=None):
+    # plans all 36 orders once (about 3 s), then replays the fastest
+    if not best:
+        from src.optimise import all_plans, describe
+        t, jobs, frames = all_plans()[0]
+        best.update(frames=frames, name=f"best order {describe(jobs)} ({t:.1f} s)")
+    st["cubes"] = {k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()}
+    scene.trail_pts = []
+    frames = [dict(f, label=f"{best['name']} | {f['label']}") for f in best["frames"]]
+    st["queue"] = move_to(st["q"], scene_start(), "moving to start", 0.0, 1.2) + frames
+
+
 def scene_start():
     from src.kinematics import tcp_position
     return tcp_position(HOME)
@@ -81,11 +96,11 @@ def reset(_=None):
 buttons = [("Home", lambda e: target(scene_start(), "home"))]
 buttons += [(f"Floor {k}", (lambda k: lambda e: target(OBJECTS[k], f"floor cube {k}", OBJECT_YAW[k]))(k)) for k in OBJECTS]
 buttons += [(f"Shelf {k}", (lambda k: lambda e: target(place_point(k), f"shelf {k}", shelf_yaw(k)))(k)) for k in SHELVES]
-buttons += [("RUN TASK", run_task), ("Pause", pause), ("Reset", reset)]
+buttons += [("RUN TASK", run_task), ("BEST ORDER", run_best), ("Pause", pause), ("Reset", reset)]
 widgets = []
 for i, (name, cb) in enumerate(buttons):
     b = Button(fig.add_axes([0.67 + (i % 4) * 0.08, 0.20 - (i // 4) * 0.065, 0.075, 0.052]), name,
-               color="#7a4b00" if name == "RUN TASK" else "#1f3b57", hovercolor="#3d5a80")
+               color="#7a4b00" if name in ("RUN TASK", "BEST ORDER") else "#1f3b57", hovercolor="#3d5a80")
     b.label.set_color("white")
     b.on_clicked(cb)
     widgets.append(b)
