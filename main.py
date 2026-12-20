@@ -1,69 +1,101 @@
-# Stage 5: front panel - one button per target, the robot moves there using IK
+# Front panel: single-target buttons + the full pick-and-place task
+import time
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Button, CheckButtons
 from config.robot_parameters import OBJECTS, SHELVES, place_point
-from src.kinematics import inverse_kinematics, dh_table
+from src.kinematics import dh_table
+from src.planner import plan_task, move_to, HOME, OPEN, FPS
 from src.scene import Scene, BG, LINE
 
-HOME = np.array([0.0, 0.90, 0.20, 0.0])
-STEPS = 40                          # frames per move
-
 fig = plt.figure(figsize=(13, 8), facecolor=BG)
-ax = fig.add_axes([0.0, 0.08, 0.66, 0.9], projection="3d")
+ax = fig.add_axes([0.0, 0.08, 0.66, 0.86], projection="3d")
 scene = Scene(ax)
 info = fig.text(0.67, 0.93, "", va="top", family="monospace", fontsize=10, color=LINE)
-title = fig.text(0.33, 0.95, "R-P-P-R cylindrical robot", ha="center", fontsize=14, color="white")
+title = fig.text(0.33, 0.95, "", ha="center", fontsize=13, color="white")
 
-state = {"q": HOME.copy(), "path": [], "frames": True, "label": "home"}
+st = dict(q=HOME.copy(), queue=[], frames=True, label="home", paused=False,
+          cubes={k: p.copy() for k, p in OBJECTS.items()}, grip=OPEN, holding=None, last=time.time())
 
 
 def show():
-    q = state["q"]
-    tcp = scene.update(q, state["frames"])
+    q = st["q"]
+    tcp = scene.update(q, st["frames"], st["cubes"], st["grip"])
     rows = "\n".join(f"  {i}  {np.degrees(t):7.1f}  {d:5.3f}  {a:3.1f}  {np.degrees(al):5.0f}"
                      for i, (t, d, a, al) in enumerate(dh_table(q), 1))
-    info.set_text(f"TARGET: {state['label']}\n\n"
-                  f"q1 base yaw   {np.degrees(q[0]):7.1f} deg\n"
+    title.set_text(st["label"] + ("   [paused]" if st["paused"] else ""))
+    info.set_text(f"q1 base yaw   {np.degrees(q[0]):7.1f} deg\n"
                   f"q2 lift       {q[1]:7.3f} m\n"
                   f"q3 telescope  {q[2]:7.3f} m\n"
                   f"q4 wrist roll {np.degrees(q[3]):7.1f} deg\n\n"
-                  f"TCP  x {tcp[0]:6.3f}  y {tcp[1]:6.3f}  z {tcp[2]:6.3f}\n\n"
+                  f"TCP  x {tcp[0]:6.3f}  y {tcp[1]:6.3f}  z {tcp[2]:6.3f}\n"
+                  f"holding: {st['holding'] or '-'}\n\n"
                   f"DH (theta deg, d m, a, alpha deg)\n{rows}")
     fig.canvas.draw_idle()
 
 
-def go(target, label):
-    q_goal = inverse_kinematics(target)
-    q_goal[0] = state["q"][0] + np.arctan2(np.sin(q_goal[0] - state["q"][0]),
-                                           np.cos(q_goal[0] - state["q"][0]))   # turn the short way
-    state["path"] = list(np.linspace(state["q"], q_goal, STEPS))
-    state["label"] = label
-
-
 def tick():
-    if state["path"]:
-        state["q"] = state["path"].pop(0)
-        show()
+    now = time.time()
+    lag, st["last"] = now - st["last"], now
+    if not st["queue"] or st["paused"]:
+        return
+    for _ in range(min(int(np.clip(round(lag * FPS), 1, 4)), len(st["queue"]))):   # skip frames if drawing is slow
+        f = st["queue"].pop(0)
+        st["q"], st["label"] = f["q"], f["label"]
+        if f["cubes"] is not None:
+            st["cubes"], st["grip"], st["holding"] = f["cubes"], f["grip"], f["holding"]
+    show()
 
 
-buttons = [("Home", lambda e: (state.update(path=list(np.linspace(state["q"], HOME, STEPS)), label="home")))]
-buttons += [(f"Floor {k}", (lambda k: lambda e: go(OBJECTS[k], f"floor cube {k}"))(k)) for k in OBJECTS]
-buttons += [(f"Shelf {k}", (lambda k: lambda e: go(place_point(k), f"shelf {k}"))(k)) for k in SHELVES]
+def target(p, label):
+    if st["holding"]:
+        return
+    try:
+        st["queue"] = move_to(st["q"], p, label)
+    except ValueError as e:
+        st["label"] = str(e); show()
+
+
+def run_task(_=None):
+    st["cubes"] = {k: p.copy() for k, p in OBJECTS.items()}
+    scene.trail_pts = []
+    st["queue"] = move_to(st["q"], scene_start(), "moving to start", 1.2) + plan_task()
+
+
+def scene_start():
+    from src.kinematics import tcp_position
+    return tcp_position(HOME)
+
+
+def pause(_=None):
+    st["paused"] = not st["paused"]; show()
+
+
+def reset(_=None):
+    st.update(q=HOME.copy(), queue=[], label="home", paused=False, holding=None, grip=OPEN,
+              cubes={k: p.copy() for k, p in OBJECTS.items()})
+    scene.trail_pts = []
+    show()
+
+
+buttons = [("Home", lambda e: target(scene_start(), "home"))]
+buttons += [(f"Floor {k}", (lambda k: lambda e: target(OBJECTS[k], f"floor cube {k}"))(k)) for k in OBJECTS]
+buttons += [(f"Shelf {k}", (lambda k: lambda e: target(place_point(k), f"shelf {k}"))(k)) for k in SHELVES]
+buttons += [("RUN TASK", run_task), ("Pause", pause), ("Reset", reset)]
 widgets = []
 for i, (name, cb) in enumerate(buttons):
-    b = Button(fig.add_axes([0.67 + (i % 4) * 0.08, 0.16 - (i // 4) * 0.07, 0.075, 0.055]), name,
-               color="#1f3b57", hovercolor="#3d5a80")
+    b = Button(fig.add_axes([0.67 + (i % 4) * 0.08, 0.20 - (i // 4) * 0.065, 0.075, 0.052]), name,
+               color="#7a4b00" if name == "RUN TASK" else "#1f3b57", hovercolor="#3d5a80")
     b.label.set_color("white")
     b.on_clicked(cb)
     widgets.append(b)
 
-chk = CheckButtons(fig.add_axes([0.67, 0.25, 0.12, 0.05], facecolor=BG), ["DH frames"], [True])
+chk = CheckButtons(fig.add_axes([0.67, 0.29, 0.12, 0.05], facecolor=BG), ["DH frames"], [True])
 chk.labels[0].set_color(LINE)
-chk.on_clicked(lambda _: (state.update(frames=not state["frames"]), show()))
+chk.on_clicked(lambda _: (st.update(frames=not st["frames"]), show()))
 widgets.append(chk)
 
-timer = fig.canvas.new_timer(interval=30)
+timer = fig.canvas.new_timer(interval=int(1000 / FPS))
 timer.add_callback(tick)
 timer.start()
 show()

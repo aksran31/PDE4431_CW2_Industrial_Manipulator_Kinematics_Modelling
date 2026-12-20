@@ -45,9 +45,11 @@ class Scene:
                                                  facecolor="#3d5a80", edgecolor=LINE, lw=0.5, alpha=0.9, zorder=1))
             ax.plot([x, x], [y, y], [0, h - 0.04], color="#3d5a80", lw=3, zorder=1)
             ax.text(x, y, h + 0.10, f"shelf {name}\n{h:.2f} m", color=LINE, fontsize=8, ha="center")
-        # cubes (stay on the floor for now - picking them up comes in stage 6)
+        self.cubes = {}
         for k, p in OBJECTS.items():
-            ax.add_collection3d(Poly3DCollection(box(p, [CUBE] * 3), facecolor=CUBE_COL[k], edgecolor="k", lw=0.4, zorder=2))
+            pc = Poly3DCollection(box(p, [CUBE] * 3), facecolor=CUBE_COL[k], edgecolor="k", lw=0.4, zorder=6)
+            ax.add_collection3d(pc)
+            self.cubes[k] = pc
             ax.text(p[0], p[1] - 0.12, 0.0, k, color=CUBE_COL[k], fontsize=9, ha="center")
         ax.add_collection3d(Poly3DCollection(box((0, 0, PEDESTAL / 2), (0.22, 0.22, PEDESTAL)),
                                              facecolor="#1f3b57", edgecolor=LINE, lw=0.6))
@@ -58,9 +60,13 @@ class Scene:
         self.post = ax.plot([], [], [], color=LINE, lw=3, zorder=5)[0]
         self.joints = ax.plot([], [], [], "o", ms=7, mfc=BG, mec="white", mew=1.5, zorder=6)[0]
         self.tcp = ax.plot([], [], [], "v", ms=9, color="#ff6b6b", zorder=7)[0]
+        self.palm = ax.plot([], [], [], color="white", lw=4, zorder=7)[0]
+        self.fingers = [ax.plot([], [], [], color="white", lw=3, zorder=7)[0] for _ in range(2)]
+        self.trail = ax.plot([], [], [], color="#ff6b6b", lw=0.8, alpha=0.5, zorder=4)[0]
+        self.trail_pts = []
         self.axes_lines = [ax.plot([], [], [], color=c, lw=1.4, zorder=8)[0] for c in ("#ff6b6b", "#7bd389", "#5fa8ff") * 5]
 
-    def update(self, q, show_frames=True):
+    def update(self, q, show_frames=True, cubes=None, grip=0.12):
         F = forward_kinematics(q)
         P = [T[:3, 3] for T in F]                    # P[2] = arm root, P[3] = wrist, P[4] = TCP
         arm_dir = F[2][:3, 2]                         # z2 points along the arm
@@ -72,6 +78,19 @@ class Scene:
         J = np.array([P[1], P[2], fixed_end, P[3]])
         self.joints.set_data_3d(J[:, 0], J[:, 1], J[:, 2])
         self.tcp.set_data_3d([P[4][0]], [P[4][1]], [P[4][2] + 0.03])
+        # gripper: palm 7 cm above the TCP, two fingers opening along x4
+        x4, down = F[4][:3, 0], F[4][:3, 2]
+        palm = P[4] - 0.07 * down
+        self.palm.set_data_3d(*np.column_stack([palm - 0.08 * x4, palm + 0.08 * x4]))
+        for side, ln in zip((-1, 1), self.fingers):
+            top = palm + side * grip / 2 * x4
+            ln.set_data_3d(*np.column_stack([top, top + 0.11 * down]))
+        self.trail_pts = (self.trail_pts + [P[4]])[-400:]
+        T = np.array(self.trail_pts)
+        self.trail.set_data_3d(T[:, 0], T[:, 1], T[:, 2])
+        if cubes is not None:
+            for k, c in cubes.items():
+                self.cubes[k].set_verts(box(c, [CUBE] * 3))
         for i, T in enumerate(F):                     # little x/y/z triads on every frame
             for j in range(3):
                 ln = self.axes_lines[3 * i + j]
