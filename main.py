@@ -3,7 +3,7 @@ import time
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Button, CheckButtons
-from config.robot_parameters import OBJECTS, SHELVES, place_point
+from config.robot_parameters import OBJECTS, OBJECT_YAW, SHELVES, place_point, shelf_yaw
 from src.kinematics import dh_table
 from src.planner import plan_task, move_to, HOME, OPEN, FPS
 from src.scene import Scene, BG, LINE
@@ -15,7 +15,7 @@ info = fig.text(0.67, 0.93, "", va="top", family="monospace", fontsize=10, color
 title = fig.text(0.33, 0.95, "", ha="center", fontsize=13, color="white")
 
 st = dict(q=HOME.copy(), queue=[], frames=True, label="home", paused=False,
-          cubes={k: p.copy() for k, p in OBJECTS.items()}, grip=OPEN, holding=None, last=time.time())
+          cubes={k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()}, grip=OPEN, holding=None, last=time.time())
 
 
 def show():
@@ -47,19 +47,19 @@ def tick():
     show()
 
 
-def target(p, label):
+def target(p, label, yaw=0.0):
     if st["holding"]:
         return
     try:
-        st["queue"] = move_to(st["q"], p, label)
+        st["queue"] = move_to(st["q"], p, label, yaw)
     except ValueError as e:
         st["label"] = str(e); show()
 
 
 def run_task(_=None):
-    st["cubes"] = {k: p.copy() for k, p in OBJECTS.items()}
+    st["cubes"] = {k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()}
     scene.trail_pts = []
-    st["queue"] = move_to(st["q"], scene_start(), "moving to start", 1.2) + plan_task()
+    st["queue"] = move_to(st["q"], scene_start(), "moving to start", 0.0, 1.2) + plan_task()
 
 
 def scene_start():
@@ -73,14 +73,14 @@ def pause(_=None):
 
 def reset(_=None):
     st.update(q=HOME.copy(), queue=[], label="home", paused=False, holding=None, grip=OPEN,
-              cubes={k: p.copy() for k, p in OBJECTS.items()})
+              cubes={k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()})
     scene.trail_pts = []
     show()
 
 
 buttons = [("Home", lambda e: target(scene_start(), "home"))]
-buttons += [(f"Floor {k}", (lambda k: lambda e: target(OBJECTS[k], f"floor cube {k}"))(k)) for k in OBJECTS]
-buttons += [(f"Shelf {k}", (lambda k: lambda e: target(place_point(k), f"shelf {k}"))(k)) for k in SHELVES]
+buttons += [(f"Floor {k}", (lambda k: lambda e: target(OBJECTS[k], f"floor cube {k}", OBJECT_YAW[k]))(k)) for k in OBJECTS]
+buttons += [(f"Shelf {k}", (lambda k: lambda e: target(place_point(k), f"shelf {k}", shelf_yaw(k)))(k)) for k in SHELVES]
 buttons += [("RUN TASK", run_task), ("Pause", pause), ("Reset", reset)]
 widgets = []
 for i, (name, cb) in enumerate(buttons):

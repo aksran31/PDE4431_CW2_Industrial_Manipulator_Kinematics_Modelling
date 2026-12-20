@@ -19,13 +19,21 @@ OBJECTS = {
     "B": np.array([0.80, -0.35, CUBE / 2]),
     "C": np.array([1.05, -0.35, CUBE / 2]),
 }
+# each cube lies at a different angle on the floor, so the wrist roll (J4) has to line the gripper up
+OBJECT_YAW = {"A": np.radians(0), "B": np.radians(30), "C": np.radians(-40)}
 
-# shelves: (x, y) of the centre and the height of the top surface
+# shelves spread round the robot: (x, y) of the centre and the height of the top surface
 SHELVES = {
-    "1": (0.60, 0.45, 0.55),
-    "2": (0.20, 0.80, 0.95),
-    "3": (-0.40, 0.65, 1.35),
+    "1": (0.00, 0.80, 0.55),      # left side,   90 deg
+    "2": (-0.75, 0.30, 0.95),     # behind,     158 deg
+    "3": (-0.35, -0.75, 1.35),    # back right, -115 deg
 }
+
+
+def shelf_yaw(shelf):
+    # each shelf faces the robot, and the cube is put down square to its edge
+    x, y, _ = SHELVES[shelf]
+    return np.arctan2(y, x)
 
 
 def place_point(shelf):
