@@ -1,11 +1,15 @@
-# R-P-P-R control station: target buttons, full task, optimised order, live shelf editing,
-# extra links after J4, view toggles, top-down mini-map and joint gauges.
+# R-P-P-R control station
+#   CONTROL tab : target buttons, full task, optimised order, view layers
+#   SHELVES tab : move any shelf with angle / distance / height sliders (ranges shown), re-planned on Apply
+#   JOINTS tab  : add joints after J4 (type, axis, length), with an instant "can it still do the task?" check
+#   view buttons: 3D, TOP, FRONT, SIDE        right panel: top-view map, joint gauges, live DH table
 import time
+import textwrap
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Polygon, Rectangle, Circle
-from matplotlib.widgets import Button, CheckButtons, TextBox
+from matplotlib.widgets import Button, CheckButtons, Slider
 from config import robot_parameters as cfg
 from config.robot_parameters import OBJECTS, OBJECT_YAW, SHELVES, place_point, shelf_yaw, CUBE
 from src import robot_model as rm
@@ -13,8 +17,10 @@ from src.planner import plan_task, move_to, OPEN, FPS
 from src.collision import check
 from src.scene import Scene, BG, PANEL, LINE, SLIDE, EXTRA, CUBE_COL
 
-AMBER, WHITE, DIM = "#ffb347", "#e8eef5", "#5f7f9f"
+AMBER, WHITE, DIM, GOOD, BAD = "#ffb347", "#e8eef5", "#5f7f9f", "#7bd389", "#ff6b6b"
+BTN, BTN_ON, BTN_HOT = "#1f3b57", "#3d6a99", "#7a4b00"
 DEFAULT_SHELVES = {k: tuple(v) for k, v in SHELVES.items()}
+RANGES = {"angle": (-165, 165), "dist": (0.50, 1.10), "height": (0.10, 1.45)}
 
 fig = plt.figure(figsize=(16, 9), facecolor=BG)
 try:
@@ -22,34 +28,55 @@ try:
 except AttributeError:
     pass
 
-# ---------------- layout: sidebar | 3D view | mini-map + gauges + DH table ----------------
 fig.add_artist(Rectangle((0, 0), 0.205, 1, transform=fig.transFigure, facecolor=PANEL, zorder=-1))
 fig.add_artist(Rectangle((0.705, 0), 0.295, 1, transform=fig.transFigure, facecolor=PANEL, zorder=-1))
-fig.text(0.012, 0.968, "RPPR", fontsize=20, fontweight="bold", color=AMBER, family="monospace")
-fig.text(0.075, 0.972, "cylindrical manipulator", fontsize=9.5, color=LINE)
-fig.text(0.075, 0.956, "control station  |  PDE4431 CW2", fontsize=8, color=DIM)
+fig.text(0.012, 0.962, "RPPR", fontsize=20, fontweight="bold", color=AMBER, family="monospace")
+fig.text(0.075, 0.966, "cylindrical manipulator", fontsize=9.5, color=LINE)
+fig.text(0.075, 0.950, "control station  |  PDE4431 CW2", fontsize=8, color=DIM)
+
+ax = fig.add_axes([0.205, 0.05, 0.50, 0.85], projection="3d")
+scene = Scene(ax)
+phase = fig.text(0.455, 0.962, "", ha="center", fontsize=12, color=WHITE)
+status = fig.text(0.215, 0.018, "", fontsize=9, color=AMBER, family="monospace")
+
+st = dict(q=rm.home(), queue=[], label="home", paused=False, holding=None, grip=OPEN, syncing=False,
+          cubes={k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()}, last=time.time(), best=None,
+          sel="1", draft=dict(SHELVES), jtype="R", tilted=False)
+widgets, pages, tab_buttons = [], {"CONTROL": [], "SHELVES": [], "JOINTS": []}, {}
+page_widgets = {"CONTROL": [], "SHELVES": [], "JOINTS": []}   # widgets switched OFF when their tab is hidden
+page_now = ["CONTROL"]
+
+
+def on_page(artist, widget=None):
+    pages[page_now[0]].append(artist)
+    if widget is not None:
+        page_widgets[page_now[0]].append(widget)
+    return artist
+
+
+def btn(rect, label, cb, colour=BTN, page=True):
+    b = Button(fig.add_axes(rect), label, color=colour, hovercolor="#4b7fb3")
+    b.label.set_color("white"); b.label.set_fontsize(9)
+    b.on_clicked(cb); widgets.append(b)
+    if page:
+        on_page(b.ax, b)
+    return b
+
+
+def paint(b, on):
+    c = BTN_ON if on else BTN
+    b.color = c
+    b.ax.set_facecolor(c)
 
 
 def header(y, text):
-    fig.text(0.012, y, text, fontsize=8.5, color=AMBER, family="monospace", fontweight="bold")
-    fig.add_artist(Line2D([0.012, 0.195], [y - 0.006, y - 0.006], transform=fig.transFigure, color="#2b4566", lw=0.8))
+    on_page(fig.text(0.012, y, text, fontsize=8.5, color=AMBER, family="monospace", fontweight="bold"))
+    on_page(fig.add_artist(Line2D([0.012, 0.195], [y - 0.006, y - 0.006], transform=fig.transFigure,
+                                  color="#2b4566", lw=0.8)))
 
 
-ax = fig.add_axes([0.205, 0.05, 0.50, 0.90], projection="3d")
-scene = Scene(ax)
-phase = fig.text(0.455, 0.955, "", ha="center", fontsize=12, color=WHITE)
-status = fig.text(0.215, 0.018, "", fontsize=9, color=AMBER, family="monospace")
-
-st = dict(q=rm.home(), queue=[], label="home", paused=False, holding=None, grip=OPEN,
-          cubes={k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()}, last=time.time(), best=None)
-widgets = []
-
-
-def btn(rect, label, cb, colour="#1f3b57"):
-    b = Button(fig.add_axes(rect), label, color=colour, hovercolor="#3d5a80")
-    b.label.set_color("white"); b.label.set_fontsize(9)
-    b.on_clicked(cb); widgets.append(b)
-    return b
+def label(y, text, colour=LINE, size=8.2, x=0.012, **kw):
+    return on_page(fig.text(x, y, text, fontsize=size, color=colour, **kw))
 
 
 def say(msg):
@@ -57,7 +84,20 @@ def say(msg):
     fig.canvas.draw_idle()
 
 
-# ---------------- mini-map (top-down view of the workcell) ----------------
+def show_page(name):
+    # hiding a widget is not enough - matplotlib still sends it clicks - so the widgets
+    # on the hidden tabs are also switched off, or a click could press a button underneath
+    for p, items in pages.items():
+        for a in items:
+            a.set_visible(p == name)
+        for w in page_widgets[p]:
+            w.active = (p == name)          # (CheckButtons.set_active means "tick box N", so use .active)
+    for p, b in tab_buttons.items():
+        paint(b, p == name)
+    fig.canvas.draw_idle()
+
+
+# ---------------- right panel: map, gauges, DH table ----------------
 mm = fig.add_axes([0.725, 0.56, 0.255, 0.37], facecolor=BG)
 mm.set_aspect("equal"); mm.set_xlim(-1.3, 1.3); mm.set_ylim(-1.3, 1.3)
 mm.tick_params(colors=DIM, labelsize=7)
@@ -73,28 +113,32 @@ for k in OBJECTS:
 mm_arm, = mm.plot([], [], color=LINE, lw=4, solid_capstyle="round", zorder=5)
 mm_tele, = mm.plot([], [], color=SLIDE, lw=2.5, zorder=5)
 mm_extra, = mm.plot([], [], color=EXTRA, lw=2, zorder=5)
-mm_tcp, = mm.plot([], [], "o", ms=5, color="#ff6b6b", zorder=6)
-mm_trail, = mm.plot([], [], color="#ff6b6b", lw=0.6, alpha=0.5, zorder=3)
+mm_tcp, = mm.plot([], [], "o", ms=5, color=BAD, zorder=6)
+mm_trail, = mm.plot([], [], color=BAD, lw=0.6, alpha=0.5, zorder=3)
+
+
+def deg(v):
+    return round(float(np.degrees(v)), 1) + 0.0          # no "-0.0" from tiny rounding errors
 
 
 def square(c, size, yaw):
     s = size / 2
     pts = np.array([[-s, -s], [s, -s], [s, s], [-s, s]])
     R = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
-    return pts @ R.T + c[:2]
+    return pts @ R.T + np.asarray(c)[:2]
 
 
-def draw_mm_shelves():
+def draw_mm_shelves(shelves=None):
     for p in mm_shelves:
         p.remove()
     mm_shelves.clear()
-    for name, (x, y, h) in SHELVES.items():
-        mm_shelves.append(mm.add_patch(Polygon(square(np.array([x, y]), 0.30, shelf_yaw(name)),
-                                               fc="#3d5a80", ec=LINE, lw=0.5, zorder=2)))
+    for name, (x, y, h) in (shelves or SHELVES).items():
+        edge = AMBER if name == st["sel"] and page_now[0] == "SHELVES" else LINE
+        mm_shelves.append(mm.add_patch(Polygon(square((x, y), 0.30, np.arctan2(y, x)),
+                                               fc="#3d5a80", ec=edge, lw=1.2 if edge == AMBER else 0.5, zorder=2)))
         mm_shelves.append(mm.text(x, y, f"S{name}\n{h:.2f}", color=WHITE, fontsize=7, ha="center", va="center", zorder=7))
 
 
-# ---------------- joint gauges ----------------
 gauge_ax = fig.add_axes([0.765, 0.305, 0.215, 0.19], facecolor=BG)
 gauge = {}
 
@@ -110,8 +154,7 @@ def build_gauges():
     for s in gauge_ax.spines.values():
         s.set_visible(False)
     gauge_ax.tick_params(length=0)
-    cols = [SLIDE if j.kind == "P" else "#5fa8ff" for j in rm.joints()]
-    cols = [EXTRA if i >= 4 else c for i, c in enumerate(cols)]
+    cols = [EXTRA if i >= 4 else (SLIDE if j.kind == "P" else "#5fa8ff") for i, j in enumerate(rm.joints())]
     gauge_ax.barh(range(n), [1] * n, height=0.55, color="#1f3b57")
     gauge["bars"] = gauge_ax.barh(range(n), [0] * n, height=0.55, color=cols)
     gauge["text"] = [gauge_ax.text(0.98, i, "", ha="right", va="center", color=WHITE, fontsize=7.5,
@@ -120,16 +163,15 @@ def build_gauges():
 
 def update_gauges(q):
     lo, hi = rm.limits()
-    frac = np.clip((q - lo) / (hi - lo), 0, 1)
+    frac = np.clip((q - lo) / np.maximum(hi - lo, 1e-9), 0, 1)
     for i, (bar, txt, j) in enumerate(zip(gauge["bars"], gauge["text"], rm.joints())):
         bar.set_width(frac[i])
-        txt.set_text(f"{np.degrees(q[i]) + 0.0:7.1f} deg" if j.kind == "R" else f"{q[i] + 0.0:6.3f} m")
+        txt.set_text(f"{deg(q[i]):7.1f} deg" if j.kind == "R" else f"{round(float(q[i]), 3) + 0.0:6.3f} m")
 
 
 dh_text = fig.text(0.722, 0.272, "", va="top", family="monospace", fontsize=8.2, color=LINE)
 
 
-# ---------------- drawing ----------------
 def show():
     q = st["q"]
     tcp = scene.update(q, None, st["cubes"], st["grip"])
@@ -138,7 +180,7 @@ def show():
     fixed_end = P[2] + cfg.ARM_BASE * F[2][:3, 2]
     mm_arm.set_data([0, fixed_end[0]], [0, fixed_end[1]])
     mm_tele.set_data([fixed_end[0], P[3][0]], [fixed_end[1], P[3][1]])
-    mm_extra.set_data(P[3:, 0], P[3:, 1]) if rm.n() > 4 else mm_extra.set_data([], [])
+    mm_extra.set_data(P[4:, 0], P[4:, 1]) if rm.n() > 4 else mm_extra.set_data([], [])
     mm_tcp.set_data([tcp[0]], [tcp[1]])
     T = np.array(scene.trail_pts)
     mm_trail.set_data(T[:, 0], T[:, 1]) if scene.show["trail"] else mm_trail.set_data([], [])
@@ -148,9 +190,9 @@ def show():
     rows = []
     for i, (j, qi) in enumerate(zip(rm.joints(), q), 1):
         th, d, a, al = j.row(qi)
-        rows.append(f" {i}  {j.kind}  {np.degrees(th) + 0.0:7.1f}{'*' if j.kind == 'R' else ' '} {d:6.3f}{'*' if j.kind == 'P' else ' '}"
+        rows.append(f" {i}  {j.kind}  {deg(th):7.1f}{'*' if j.kind == 'R' else ' '} {d:6.3f}{'*' if j.kind == 'P' else ' '}"
                     f" {a:5.2f} {np.degrees(al):5.0f}{'  +' if i > 4 else ''}")
-    dh_text.set_text("DH TABLE (live)        * variable, + added\n"
+    dh_text.set_text("DH TABLE (live)     * variable  + added\n"
                      " i  T  theta(deg)    d(m)   a(m) alpha\n " + "-" * 40 + "\n" + "\n".join(rows) +
                      f"\n\n TCP  x {tcp[0]:6.3f}  y {tcp[1]:6.3f}  z {tcp[2]:6.3f}\n holding: {st['holding'] or '-'}")
     phase.set_text(st["label"] + ("   [paused]" if st["paused"] else ""))
@@ -174,13 +216,31 @@ def fresh_cubes():
     return {k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()}
 
 
-# ---------------- actions ----------------
-def target(p, label, yaw=0.0):
+def reset(_=None):
+    st.update(q=rm.home(), queue=[], label="home", paused=False, holding=None, grip=OPEN, cubes=fresh_cubes())
+    scene.trail_pts = []
+    show()
+
+
+def task_check():
+    # plan the whole task with the current shelves + chain and collision-check it
+    try:
+        frames = plan_task()
+        w = check(frames)
+        if w["clearance"] <= 0:
+            return False, f"the arm would hit {w['what']}"
+        return True, f"task re-planned ({len(frames) / FPS:.1f} s), no collisions"
+    except ValueError as e:
+        return False, str(e)
+
+
+# ---------------- CONTROL tab ----------------
+def target(p, label_, yaw=0.0):
     if st["holding"] or st["queue"]:
         return say("wait for the current move to finish")
     try:
-        st["queue"] = move_to(st["q"], p, label, yaw)
-        say(label)
+        st["queue"] = move_to(st["q"], p, label_, yaw)
+        say(label_)
     except ValueError as e:
         say(str(e))
 
@@ -217,147 +277,238 @@ def pause(_=None):
     st["paused"] = not st["paused"]; show()
 
 
-def reset(_=None):
-    st.update(q=rm.home(), queue=[], label="home", paused=False, holding=None, grip=OPEN, cubes=fresh_cubes())
-    scene.trail_pts = []
-    show()
-
-
-def chain_changed(msg):
-    reset()
-    st["best"] = None
-    build_gauges()
-    try:
-        frames = plan_task()
-        w = check(frames)
-        ok = f"task OK ({len(frames) / FPS:.1f} s, closest {w['clearance'] * 1000:.0f} mm)" if w["clearance"] > 0 \
-            else f"task would hit {w['what']}"
-    except ValueError as e:
-        ok = f"can't do the task: {e}"
-    show()
-    say(f"{msg}  ->  {ok}")
-
-
-def extra(action):
-    def cb(_):
-        try:
-            {"R": lambda: rm.add_extra("R"), "P": lambda: rm.add_extra("P"), "twist": rm.twist_last,
-             "remove": rm.remove_extra, "longer": lambda: rm.resize_last(0.05),
-             "shorter": lambda: rm.resize_last(-0.05)}[action]()
-        except ValueError as e:
-            return say(str(e))
-        j = rm.joints()[-1]
-        desc = (f"J{rm.n()} {j.kind}: a={j.a:.2f} d={j.d:.2f} alpha={np.degrees(j.alpha):.0f}"
-                if rm.n() > 4 else "base R-P-P-R only")
-        chain_changed(desc)
-    return cb
-
-
-# ---------------- shelf editor ----------------
-def shelf_problem(new):
-    names = list(new)
-    for k, (x, y, h) in new.items():
-        r, ang = np.hypot(x, y), np.degrees(np.arctan2(y, x))
-        if not 0.50 <= r <= 1.10:
-            return f"S{k}: distance from the robot must be 0.50-1.10 m (is {r:.2f})"
-        if not 0.10 <= h <= 1.45:
-            return f"S{k}: height must be 0.10-1.45 m (is {h:.2f})"
-        if abs(ang) > 165:
-            return f"S{k}: angle {ang:.0f} deg is too close to the base's +-170 deg limit"
-        for c, p in OBJECTS.items():
-            if np.hypot(x - p[0], y - p[1]) < 0.28:
-                return f"S{k}: too close to floor cube {c}"
-    for i, a in enumerate(names):
-        for b in names[i + 1:]:
-            if np.hypot(new[a][0] - new[b][0], new[a][1] - new[b][1]) < 0.42:
-                return f"S{a} and S{b} overlap - keep their centres 0.42 m apart"
-    return None
-
-
-def apply_shelves(_=None, values=None):
-    old = dict(SHELVES)
-    try:
-        new = values or {k: tuple(float(v) for v in tb.text.replace(";", ",").split(",")) for k, tb in shelf_boxes.items()}
-        assert all(len(v) == 3 for v in new.values())
-    except (ValueError, AssertionError):
-        return say("type each shelf as  x, y, h  (metres)")
-    problem = shelf_problem(new)
-    if not problem:
-        SHELVES.update(new)
-        try:
-            w = check(plan_task())
-            if w["clearance"] <= 0:
-                problem = f"the arm would hit {w['what']} during '{w['label']}'"
-        except ValueError as e:
-            problem = str(e)
-        if problem:
-            SHELVES.update(old)
-    if problem:
-        for k, tb in shelf_boxes.items():           # put the boxes back to the shelves actually in use
-            tb.set_val(", ".join(f"{v:.2f}" for v in SHELVES[k]))
-        return say("shelves NOT changed: " + problem)
-    st["best"] = None
-    scene.draw_shelves(); draw_mm_shelves(); reset()
-    say("shelves moved - full task re-planned and collision-checked: OK")
-
-
-def default_shelves(_=None):
-    for k, tb in shelf_boxes.items():
-        tb.set_val(", ".join(f"{v:.2f}" for v in DEFAULT_SHELVES[k]))
-    apply_shelves(values=dict(DEFAULT_SHELVES))
-
-
-# ---------------- sidebar widgets ----------------
 W, H2, X1, X2 = 0.088, 0.036, 0.012, 0.107
-header(0.925, "TARGETS")
+page_now[0] = "CONTROL"
+header(0.865, "TARGETS")
 grid = [("Home", lambda e: target(rm.tcp(rm.home()), "home"))]
 grid += [(f"Floor {k}", (lambda k: lambda e: target(OBJECTS[k], f"floor cube {k}", OBJECT_YAW[k]))(k)) for k in OBJECTS]
 grid += [(f"Shelf {k}", (lambda k: lambda e: target(place_point(k), f"shelf {k}", shelf_yaw(k)))(k)) for k in SHELVES]
 for i, (name, cb) in enumerate(grid):
-    btn([X1 if i % 2 == 0 else X2, 0.875 - (i // 2) * 0.044, W, H2], name, cb)
-
-header(0.70, "TASK")
-btn([X1, 0.65, W, H2], "RUN TASK", run_task, "#7a4b00")
-btn([X2, 0.65, W, H2], "BEST ORDER", run_best, "#7a4b00")
-btn([X1, 0.606, W, H2], "Pause", pause)
-btn([X2, 0.606, W, H2], "Reset", reset)
-
-header(0.575, "VIEW")
-VIEWS = [("DH frames", "frames"), ("Trail", "trail"), ("Robot shell", "shell"), ("Reach rings", "rings")]
-chk = CheckButtons(fig.add_axes([X1, 0.455, 0.105, 0.105], facecolor=PANEL), [v[0] for v in VIEWS],
-                   [scene.show[k] for _, k in VIEWS])
+    btn([X1 if i % 2 == 0 else X2, 0.815 - (i // 2) * 0.044, W, H2], name, cb)
+header(0.645, "TASK")
+btn([X1, 0.597, W, H2], "RUN TASK", run_task, BTN_HOT)
+btn([X2, 0.597, W, H2], "BEST ORDER", run_best, BTN_HOT)
+btn([X1, 0.553, W, H2], "Pause", pause)
+btn([X2, 0.553, W, H2], "Reset", reset)
+header(0.515, "VIEW LAYERS")
+LAYERS = [("DH frames", "frames"), ("Trail", "trail"), ("Robot shell", "shell"), ("Reach rings", "rings")]
+chk = CheckButtons(fig.add_axes([X1, 0.39, 0.105, 0.11], facecolor=PANEL), [v[0] for v in LAYERS],
+                   [scene.show[k] for _, k in LAYERS])
 for lbl in chk.labels:
     lbl.set_color(LINE); lbl.set_fontsize(9)
-chk.on_clicked(lambda label: (scene.show.__setitem__(dict(VIEWS)[label], not scene.show[dict(VIEWS)[label]]), show()))
-widgets.append(chk)
-btn([0.122, 0.52, 0.073, H2], "Clear trail", lambda e: (scene.trail_pts.clear(), show()))
+chk.on_clicked(lambda name: (scene.show.__setitem__(dict(LAYERS)[name], not scene.show[dict(LAYERS)[name]]), show()))
+widgets.append(chk); on_page(chk.ax, chk)
+btn([0.122, 0.462, 0.073, H2], "Clear trail", lambda e: (scene.trail_pts.clear(), show()))
+label(0.35, "Drag the 3D view with the mouse,\nor use the 3D / TOP / FRONT / SIDE\nbuttons above it.", DIM, va="top")
 
-header(0.425, "SHELVES   x, y, h (m)")
-shelf_boxes = {}
+
+# ---------------- SHELVES tab ----------------
+def polar(x, y):
+    return np.degrees(np.arctan2(y, x)), np.hypot(x, y)
+
+
+def layout_text():
+    lines = []
+    for k, (x, y, h) in SHELVES.items():
+        a, r = polar(x, y)
+        lines.append(f"S{k}  {a:6.0f} deg  {r:4.2f} m  h {h:4.2f} m")
+    shelf_list.set_text("\n".join(lines))
+
+
+def load_sliders():
+    x, y, h = st["draft"][st["sel"]]
+    a, r = polar(x, y)
+    st["syncing"] = True
+    for key, v in (("angle", a), ("dist", r), ("height", h)):
+        sl[key].set_val(float(np.clip(v, *RANGES[key])))
+    st["syncing"] = False
+
+
+def select_shelf(k):
+    st["sel"] = k
+    for kk, b in shelf_sel.items():
+        paint(b, kk == k)
+    load_sliders()
+    draw_mm_shelves(st["draft"])
+    fig.canvas.draw_idle()
+
+
+def slider_moved(_=None):
+    if st["syncing"]:
+        return
+    a, r, h = np.radians(sl["angle"].val), sl["dist"].val, sl["height"].val
+    st["draft"][st["sel"]] = (round(float(r * np.cos(a)), 3), round(float(r * np.sin(a)), 3), round(float(h), 2))
+    scene.draw_shelves(st["draft"]); draw_mm_shelves(st["draft"])
+    shelf_result.set_text("preview - press Apply to re-plan the task"); shelf_result.set_color(LINE)
+    fig.canvas.draw_idle()
+
+
+def layout_problem(new):
+    names = list(new)
+    for k, (x, y, h) in new.items():
+        for c, p in OBJECTS.items():
+            if np.hypot(x - p[0], y - p[1]) < 0.28:
+                return f"S{k} is on top of floor cube {c} (keep 0.28 m away)"
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if np.hypot(new[a][0] - new[b][0], new[a][1] - new[b][1]) < 0.42:
+                return f"S{a} and S{b} overlap (keep them 0.42 m apart)"
+    return None
+
+
+def apply_shelves(_=None, layout=None):
+    new = dict(layout or st["draft"])
+    old = dict(SHELVES)
+    problem = layout_problem(new)
+    if not problem:
+        SHELVES.update(new)
+        ok, msg = task_check()
+        if not ok:
+            problem = msg
+            SHELVES.update(old)
+    if problem:
+        shelf_result.set_text(textwrap.fill("REFUSED - " + problem, 40)); shelf_result.set_color(BAD)
+    else:
+        shelf_result.set_text(textwrap.fill("ACCEPTED - " + msg, 40)); shelf_result.set_color(GOOD)
+    st["draft"] = dict(SHELVES)
+    st["best"] = None
+    load_sliders(); scene.draw_shelves(); draw_mm_shelves(st["draft"]); layout_text(); reset()
+
+
+def default_shelves(_=None):
+    apply_shelves(layout=dict(DEFAULT_SHELVES))
+
+
+page_now[0] = "SHELVES"
+header(0.865, "EDIT A SHELF")
+shelf_sel = {}
 for i, k in enumerate(SHELVES):
-    tb = TextBox(fig.add_axes([0.042, 0.378 - i * 0.042, 0.153, 0.032]), f"S{k} ",
-                 initial=", ".join(f"{v:.2f}" for v in SHELVES[k]), color="#0e1a2b", hovercolor="#1f3b57")
-    tb.label.set_color(LINE); tb.text_disp.set_color(WHITE); tb.text_disp.set_fontsize(9)
-    shelf_boxes[k] = tb; widgets.append(tb)
-btn([X1, 0.247, W, H2], "Apply", apply_shelves, "#2d6a4f")
-btn([X2, 0.247, W, H2], "Defaults", default_shelves)
+    shelf_sel[k] = btn([0.012 + i * 0.062, 0.815, 0.058, H2], f"S{k}", (lambda k: lambda e: select_shelf(k))(k))
+sl = {}
+for i, (key, title, fmt) in enumerate((("angle", "ANGLE   -165 to 165 deg", "%.0f deg"),
+                                       ("dist", "DISTANCE   0.50 to 1.10 m", "%.2f m"),
+                                       ("height", "HEIGHT   0.10 to 1.45 m", "%.2f m"))):
+    y = 0.765 - i * 0.06
+    label(y, title, WHITE, 8.2)
+    s = Slider(fig.add_axes([0.012, y - 0.032, 0.13, 0.022], facecolor="#0e1a2b"), "", *RANGES[key],
+               valinit=RANGES[key][0], valstep=1 if key == "angle" else 0.01, valfmt=fmt, color="#3d5a80",
+               initcolor="none")
+    s.valtext.set_color(WHITE); s.valtext.set_fontsize(8.5)
+    s.on_changed(slider_moved)
+    sl[key] = s; widgets.append(s); on_page(s.ax, s)
+btn([X1, 0.548, W, H2], "Apply", apply_shelves, "#2d6a4f")
+btn([X2, 0.548, W, H2], "Defaults", default_shelves)
+shelf_result = label(0.528, "", LINE, 7.8, va="top")
+header(0.44, "CURRENT LAYOUT")
+shelf_list = label(0.425, "", LINE, 7.8, family="monospace", va="top")
+label(0.33, "Angle is measured from the x-axis,\ndistance from the robot's centre.\n"
+            "Shelves must stay 0.42 m apart and\n0.28 m from the floor cubes. Apply\n"
+            "re-plans the whole task and\ncollision-checks it before use.", DIM, 7.8, va="top")
 
-header(0.215, "EXTRA LINKS after J4")
-btn([X1, 0.165, W, H2], "+ revolute", extra("R"))
-btn([X2, 0.165, W, H2], "+ prismatic", extra("P"))
-btn([X1, 0.121, W, H2], "twist last", extra("twist"))
-btn([X2, 0.121, W, H2], "remove last", extra("remove"))
-btn([X1, 0.077, W, H2], "longer", extra("longer"))
-btn([X2, 0.077, W, H2], "shorter", extra("shorter"))
-fig.text(0.012, 0.045, "green = added links (IK switches to DLS)", fontsize=7.5, color=EXTRA)
 
+# ---------------- JOINTS tab ----------------
+def refresh_chain(msg, ok):
+    lines = ["J1  R  base yaw", "J2  P  lift", "J3  P  telescope", "J4  R  wrist roll"]
+    lines += [f"J{i + 5}  {j.kind}  + {rm.describe(j)}" for i, j in enumerate(rm.extras())]
+    chain_list.set_text("\n".join(lines))
+    joint_result.set_text(textwrap.fill(("OK - " if ok else "NOT POSSIBLE - ") + msg, 40))
+    joint_result.set_color(GOOD if ok else BAD)
+    st["best"] = None
+    build_gauges(); reset()
+
+
+def joint_action(action):
+    def cb(_):
+        try:
+            length = round(length_sl.val, 2)
+            if action == "add":
+                rm.add_joint(st["jtype"], length, st["tilted"])
+            elif action == "update":
+                rm.update_last(st["jtype"], length, st["tilted"])
+            elif action == "remove":
+                rm.remove_last()
+            else:
+                while rm.extras():
+                    rm.remove_last()
+        except ValueError as e:
+            joint_result.set_text(str(e)); joint_result.set_color(BAD); fig.canvas.draw_idle()
+            return
+        joint_result.set_text("checking the task with this chain ..."); joint_result.set_color(LINE)
+        plt.pause(0.01)
+        ok, msg = task_check()
+        refresh_chain(msg, ok)
+        say(f"chain: {'-'.join(j.kind for j in rm.joints())}  ({rm.n()} joints)")
+    return cb
+
+
+def choose(kind=None, tilted=None):
+    if kind is not None:
+        st["jtype"] = kind
+    if tilted is not None:
+        st["tilted"] = tilted
+    paint(type_btn["R"], st["jtype"] == "R"); paint(type_btn["P"], st["jtype"] == "P")
+    paint(axis_btn[False], not st["tilted"]); paint(axis_btn[True], st["tilted"])
+    length_title.set_text("LINK LENGTH   0.05 to 0.40 m" if st["jtype"] == "R" else "STROKE   0.05 to 0.40 m")
+    fig.canvas.draw_idle()
+
+
+page_now[0] = "JOINTS"
+header(0.865, "ADD A JOINT after J4")
+label(0.835, "TYPE", WHITE)
+type_btn = {"R": btn([X1, 0.795, W, H2], "Revolute", lambda e: choose(kind="R")),
+            "P": btn([X2, 0.795, W, H2], "Prismatic", lambda e: choose(kind="P"))}
+label(0.765, "AXIS", WHITE)
+axis_btn = {False: btn([X1, 0.725, W, H2], "Vertical", lambda e: choose(tilted=False)),
+            True: btn([X2, 0.725, W, H2], "Tilted 90 deg", lambda e: choose(tilted=True))}
+length_title = label(0.695, "", WHITE)
+length_sl = Slider(fig.add_axes([0.012, 0.663, 0.13, 0.022], facecolor="#0e1a2b"), "", *rm.LENGTH_RANGE,
+                   valinit=0.15, valstep=0.01, valfmt="%.2f m", color=EXTRA, initcolor="none")
+length_sl.valtext.set_color(WHITE); length_sl.valtext.set_fontsize(8.5)
+widgets.append(length_sl); on_page(length_sl.ax, length_sl)
+btn([X1, 0.605, W, H2], "Add joint", joint_action("add"), "#2d6a4f")
+btn([X2, 0.605, W, H2], "Update last", joint_action("update"))
+btn([X1, 0.561, W, H2], "Remove last", joint_action("remove"))
+btn([X2, 0.561, W, H2], "Remove all", joint_action("clear"))
+joint_result = label(0.535, "", LINE, 7.8, va="top")
+header(0.44, "CHAIN")
+chain_list = label(0.425, "", LINE, 7.8, family="monospace", va="top")
+label(0.25, "Revolute: the link swings around the\ntool axis. Prismatic: slides along it\n"
+            "(lowers the gripper). Vertical joints\nkeep the gripper pointing down; a\n"
+            "tilted joint usually can't, and the\ncheck will say so. Added joints use\n"
+            "damped least-squares IK.", DIM, 7.8, va="top")
+
+# ---------------- tabs + view buttons ----------------
+for i, name in enumerate(pages):
+    tab_buttons[name] = btn([0.012 + i * 0.062, 0.905, 0.058, 0.034], name, (lambda n: lambda e: switch(n))(name),
+                            page=False)
+    tab_buttons[name].label.set_fontsize(8)
+
+
+def switch(name):
+    page_now[0] = name
+    show_page(name)
+    if name == "SHELVES":
+        select_shelf(st["sel"])
+    else:
+        draw_mm_shelves()
+    fig.canvas.draw_idle()
+
+
+fig.text(0.215, 0.917, "VIEW", fontsize=8, color=AMBER, family="monospace", fontweight="bold")
+for i, v in enumerate(Scene.VIEWS):
+    btn([0.245 + i * 0.047, 0.905, 0.044, 0.032], v, (lambda v: lambda e: (scene.set_view(v), show()))(v), page=False)
+
+layout_text()
+choose("R", False)
+refresh_chain("base robot only - the task works", True)
 draw_mm_shelves()
 build_gauges()
+switch("CONTROL")
 timer = fig.canvas.new_timer(interval=int(1000 / FPS))
 timer.add_callback(tick)
 timer.start()
 show()
-say("ready - pick a target, run the task, move the shelves or add links")
+say("ready - CONTROL to run the task, SHELVES to move shelves, JOINTS to add joints")
 
 if __name__ == "__main__":
     plt.show()
