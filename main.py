@@ -302,6 +302,7 @@ def start(frames, name, short):
 
 
 def run_task(_=None):
+    say("planning the task ..."); plt.pause(0.001)
     try:
         start(plan_task(), "task A->1, B->2, C->3", "A1 B2 C3")
         say("running the full pick-and-place task")
@@ -311,9 +312,15 @@ def run_task(_=None):
 
 def run_best(_=None):
     if st["best"] is None:
-        say("planning all 36 orders ..."); plt.pause(0.01)
         from src.optimise import all_plans, describe
-        plans = all_plans()
+
+        def progress(i, n):                  # keep the window alive and show progress while planning
+            if i % 4 == 0 or i == n:
+                say(f"timing order {i}/{n} ..." if i < n else "building the full plan for the fastest order ...")
+                plt.pause(0.001)
+
+        progress(0, 36)
+        plans = all_plans(progress)
         if not plans:
             return say("no order works with this setup")
         t, jobs, frames = plans[0]

@@ -75,7 +75,7 @@ The wrist-roll formula comes from the frames. z4 points down, so seen from above
 - **Joint limits respected.** The base keeps to ±170°. Taking a cube to Shelf 2 (at 158°) means going the long way round, over Shelf 1, as a real robot would.
 - **Joint speed limits.** Yaw 75°/s, lift 0.6 m/s, telescope 0.5 m/s, roll 120°/s. Each move lasts as long as its slowest joint needs, so no joint ever goes over its limit.
 - **Wrist alignment.** The floor cubes lie at 0°, 30° and −40°. The wrist roll lines the gripper up before gripping, then turns the cube square to the shelf before putting it down.
-- **Pick-order optimiser** (`src/optimise.py`). It tries every order of the three cubes and every way of matching cubes to shelves (3! × 3! = 36 plans), and keeps the fastest.
+- **Pick-order optimiser** (`src/optimise.py`). It tries every order of the three cubes and every way of matching cubes to shelves (3! × 3! = 36 plans), and keeps the fastest. Orders are compared by their duration alone, which needs IK only at the key poses, and only the fastest order is planned frame by frame. This keeps the search quick even with added joints, whose IK is iterative.
 - **Collision checker** (`src/collision.py`). On every frame, it measures the gap between the arm, wrist post, gripper and held cube, and the shelf boards, shelf posts and floor.
 - **Interactive front panel.** Buttons for each target, the full task and the optimised order, plus a live DH table and joint values.
 - **Control-station interface.** The sidebar has three tabs:

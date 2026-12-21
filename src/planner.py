@@ -40,8 +40,15 @@ def joint_move(q0, q1, secs=None):
     return list(q0 + s * (q1 - q0))
 
 
+_FAST = [False]                 # timing-only mode, used by the pick-order optimiser
+
+
 def line_move(p0, p1, q_ref, yaw, secs=None):
     secs = line_time(p0, p1) if secs is None else secs
+    n = len(quintic(secs))
+    if _FAST[0]:
+        # the duration only depends on the end points, so solve IK once at the end
+        return [inverse_kinematics(p1, yaw, q_ref)] * n
     out = []
     for s in quintic(secs):
         q_ref = inverse_kinematics(p0 + s * (p1 - p0), yaw, q_ref)
@@ -85,6 +92,17 @@ def transit(q, p_to, yaw_to):
 DEFAULT_JOBS = [("A", "1"), ("B", "2"), ("C", "3")]
 
 
+def plan_duration(jobs=DEFAULT_JOBS):
+    # how long a plan takes, without building every frame (IK only at the key poses).
+    # Gives the same frame count as plan_task, many times faster - so 36 orders plan quickly
+    # even with added joints, whose IK is iterative.
+    _FAST[0] = True
+    try:
+        return len(plan_task(jobs)) / FPS
+    finally:
+        _FAST[0] = False
+
+
 def plan_task(jobs=DEFAULT_JOBS):
     # jobs = list of (cube, shelf) pairs, done in that order
     frames = []
@@ -95,6 +113,11 @@ def plan_task(jobs=DEFAULT_JOBS):
 
     def add(qs, label, grip=OPEN, holding=None):
         nonlocal cubes, q
+        if _FAST[0]:                                      # timing only: count the frames
+            frames.extend([None] * len(qs))
+            if qs:
+                q = qs[-1]
+            return
         for i, qq in enumerate(qs):
             g = grip(i / max(len(qs) - 1, 1)) if callable(grip) else grip
             cubes = dict(cubes)
