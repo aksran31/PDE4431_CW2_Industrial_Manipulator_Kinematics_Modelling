@@ -78,9 +78,11 @@ The wrist-roll formula comes from the frames. z4 points down, so seen from above
 - **Pick-order optimiser** (`src/optimise.py`). It tries every order of the three cubes and every way of matching cubes to shelves (3! × 3! = 36 plans), and keeps the fastest.
 - **Collision checker** (`src/collision.py`). On every frame, it measures the gap between the arm, wrist post, gripper and held cube, and the shelf boards, shelf posts and floor.
 - **Interactive front panel.** Buttons for each target, the full task and the optimised order, plus a live DH table and joint values.
+- **Control-station interface.** A sidebar with sections for targets, task, view, shelves and extra links; a live top-down mini-map of the workcell; joint gauges showing every joint against its limits; a live DH table; and a status bar that reports what the program checked.
 - **View controls and robot shell.** The view can be switched between the stick figure and a solid robot shell: a pedestal, a mast, a sliding carriage, a boxed arm with a telescope, and a wrist housing. All the shell's faces are in one collection, so they depth-sort correctly as the robot moves. The DH frames, the TCP trail and the reach rings can each be turned on or off, and the trail can be cleared.
-- **Link Builder** (`link_builder.py`). A sandbox built on a general DH robot class (`src/dh_robot.py`). It starts from my R-P-P-R table, then lets the user add revolute or prismatic links, change each link's twist (α = 0°, +90°, −90°) and length, and remove links. Joint sliders are rebuilt for every chain, the DH table updates live, and a Monte-Carlo workspace cloud can be shown.
-- **Damped least-squares IK.** The Link Builder solves IK for any chain with a numerical Jacobian and damped least squares, dq = Jᵀ(JJᵀ + λ²I)⁻¹e. The damping keeps the steps stable near singular poses. For my robot, the general class gives exactly the same answer as the closed-form kinematics.
+- **Editable shelves.** The user types new x, y, h coordinates for any shelf. Before accepting them, the program checks the basic geometry (reach 0.50–1.10 m, height 0.10–1.45 m, inside the base's angle limit, no overlap with other shelves or the floor cubes). It then re-plans the whole task and runs the collision checker. If anything fails, it keeps the old layout and says why. For example, a tall shelf directly in front of a low one is rejected, because the arm would hit its post.
+- **Extra links after J4.** Up to four revolute or prismatic links can be added to the end of the robot, with an adjustable twist (α = 0°, +90°, −90°) and length. The DH table, gauges and drawing all update, and the program immediately re-plans the task to say whether the new chain can still do it.
+- **Damped least-squares IK for any chain.** With no extra links, IK is the closed form above. With extra links, the closed form gives a starting guess, and damped least squares refines it using the geometric Jacobian, dq = Jᵀ(JJᵀ + λ²I)⁻¹e. The error vector holds position, the tool pointing down, and the gripper's yaw. Links that tilt the tool make "pointing down" impossible, because the base has no pitch joint, and the program reports that rather than faking a pose.
 
 ## 5. Results
 
@@ -95,22 +97,17 @@ The wrist-roll formula comes from the frames. z4 points down, so seen from above
 | Closest approach during travel moves | 185 mm |
 | Peak joint speed vs limit | base 99.8 %, lift 75 %, telescope 42 %, roll 61 % |
 
-![Robot shell view](docs/shell_view.png)
+![Robot shell with an extra revolute link](docs/shell_extra_link.png)
 
 ![Joint profiles](results/joint_profiles.png)
 
 The plots show position, velocity and acceleration for every joint over the best plan. The velocity curves are smooth bell shapes that start and end at zero and stay inside the dotted speed limits. The base is the joint that sets the pace: its long swings reach its limit, while the other joints have spare speed. The optimiser saves about 5% against the slowest order, because some orders avoid long base swings between the back shelves.
 
-![Link Builder](docs/link_builder.png)
-
-The Link Builder with two extra links added to my robot (R-P-P-R-R-P). DLS IK reaches the target (green ×) in 4 iterations.
-
 ## 6. How to run
 
 ```bash
 pip install -r requirements.txt
-python main.py        # the 3D front panel: target buttons, RUN TASK, BEST ORDER, view toggles
-python link_builder.py   # add / remove / reshape links, DLS IK for any chain
+python main.py        # control station: targets, RUN TASK, BEST ORDER, views, shelf editor, extra links
 python analyse.py     # optimiser, collision check, joint plots -> results/
 python check_fk.py    # forward kinematics check against the hand formula
 python check_ik.py    # IK for all six targets, checked with FK
@@ -127,10 +124,10 @@ python check_ik.py    # IK for all six targets, checked with FK
 | `src/collision.py` | collision checker |
 | `src/scene.py` | 3D drawing |
 | `src/shell.py` | solid robot shell |
-| `src/dh_robot.py` | general DH robot: FK, numerical Jacobian, DLS IK |
-| `link_builder.py` | Link Builder sandbox |
+| `src/dh_robot.py` | general DH joint and chain classes |
+| `src/robot_model.py` | the live robot (base + extra links), closed-form / DLS IK |
 | `src/plots.py` | joint profile plots |
-| `main.py` | front panel |
+| `main.py` | control station interface |
 
 ## 8. Limitations
 

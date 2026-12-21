@@ -6,23 +6,21 @@
 #  - the wrist roll lines the gripper up with each cube, then with the shelf
 import numpy as np
 from config.robot_parameters import OBJECTS, OBJECT_YAW, SHELVES, place_point, shelf_yaw
-from src.kinematics import inverse_kinematics, tcp_position, gripper_yaw
+from src.robot_model import ik as inverse_kinematics, tcp as tcp_position, gripper_yaw, home, v_max
 
 FPS = 30
 CLEAR = 0.18                    # approach height above every pick / place point
 OPEN, CLOSED = 0.13, 0.086      # gap between the fingers (cube is 0.08)
-HOME = np.array([0.0, 0.90, 0.20, 0.0])
 SWEEP_MARGIN = np.radians(20)   # a shelf counts as "passed" if it is within 20 deg of the swing
 
-# joint speed limits: yaw 75 deg/s, lift 0.6 m/s, telescope 0.5 m/s, roll 120 deg/s
-V_MAX = np.array([np.radians(75), 0.6, 0.5, np.radians(120)])
+# joint speed limits (yaw 75 deg/s, lift 0.6 m/s, telescope 0.5 m/s, roll 120 deg/s, extras) live in robot_model
 V_LINE = 0.45                   # tool speed on straight-line moves (m/s)
 PEAK = 15 / 8                   # a quintic's peak speed is 1.875 x its average speed
 
 
 def joint_time(q0, q1):
     # slowest joint sets the time, so no joint goes over its speed limit
-    return max(0.6, PEAK * np.max(np.abs(q1 - q0) / V_MAX))
+    return max(0.6, PEAK * np.max(np.abs(q1 - q0) / v_max()))
 
 
 def line_time(p0, p1):
@@ -84,6 +82,7 @@ def plan_task(jobs=DEFAULT_JOBS):
     # jobs = list of (cube, shelf) pairs, done in that order
     frames = []
     cubes = {k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()}   # name -> (centre, yaw)
+    HOME = home()
     q = HOME.copy()
     held_offset = 0.0           # cube yaw minus gripper yaw while held (a multiple of 90 deg)
 

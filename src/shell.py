@@ -32,7 +32,7 @@ class Shell:
         self.pc = Poly3DCollection([], edgecolor="#0e1a2b", linewidths=0.3, zorder=5.2)
         ax.add_collection3d(self.pc)
 
-    def update(self, q, visible=True):
+    def update(self, q, visible=True, post_end=None):
         self.pc.set_visible(visible)
         if not visible:
             return
@@ -56,8 +56,8 @@ class Shell:
         tele_start = root + along * ARM_BASE
         add(_box((tele_start + wrist) / 2, (along, side, up),
                  (np.linalg.norm(wrist - tele_start) + 0.04, 0.06, 0.05)), COL["tele"])    # telescope (J3)
-        palm_top = tcp + (CUBE / 2 + 0.028) * up
+        end = tcp + (CUBE / 2 + 0.028) * up if post_end is None else post_end
         add(_box(wrist + 0.02 * up, (along, side, up), (0.08, 0.08, 0.06)), COL["cap"])    # wrist head
-        add(_cylinder((wrist + palm_top) / 2, 0.025, np.linalg.norm(wrist - palm_top), 12), COL["wrist"])
+        add(_cylinder((wrist + end) / 2, 0.025, np.linalg.norm(wrist - end), 12), COL["wrist"])
         self.pc.set_verts(faces)
         self.pc.set_facecolor(cols)

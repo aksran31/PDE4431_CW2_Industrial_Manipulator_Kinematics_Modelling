@@ -2,7 +2,7 @@
 # every shelf (board + post) and to the floor. Negative clearance = collision.
 import numpy as np
 from config.robot_parameters import SHELVES, CUBE, ARM_BASE, shelf_yaw
-from src.kinematics import forward_kinematics
+from src.robot_model import fk as forward_kinematics
 
 BOARD = (0.30, 0.30, 0.04)
 POST_R = 0.02
@@ -11,11 +11,13 @@ POST_R = 0.02
 def robot_points(q, holding):
     # sample points on the arm, the wrist post, the gripper and a held cube
     F = forward_kinematics(q)
-    root, wrist, tcp = F[2][:3, 3], F[3][:3, 3], F[4][:3, 3]
-    x4, y4, down = F[4][:3, 0], F[4][:3, 1], F[4][:3, 2]
+    root, wrist, tcp = F[2][:3, 3], F[3][:3, 3], F[-1][:3, 3]
+    x4, y4, down = F[-1][:3, 0], F[-1][:3, 1], F[-1][:3, 2]
     pts = [root + s * (wrist - root) for s in np.linspace(0.15, 1, 25)]          # arm + telescope
     palm_top = tcp - (CUBE / 2 + 0.028) * down
-    pts += [wrist + s * (palm_top - wrist) for s in np.linspace(0, 1, 10)]       # wrist post
+    chain = [F[i][:3, 3] for i in range(3, len(F) - 1)] + [palm_top]             # wrist post + any extra links
+    for a, b in zip(chain[:-1], chain[1:]):
+        pts += [a + s * (b - a) for s in np.linspace(0, 1, 10)]
     for sx in (-1, 1):                                                           # palm + finger tips
         for sy in (-1, 1):
             pts.append(tcp - (CUBE / 2 + 0.006) * down + sx * 0.07 * x4 + sy * 0.025 * y4)
