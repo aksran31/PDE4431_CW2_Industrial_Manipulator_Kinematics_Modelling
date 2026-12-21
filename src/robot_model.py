@@ -1,15 +1,15 @@
-# The live robot: my R-P-P-R base (joints 1-4) plus any extra links the user adds after J4.
-# With no extras, IK is my closed form. With extras, the closed form gives a starting guess and
-# damped least squares (DLS) refines it, holding position, tool-down AND gripper yaw.
+# The live robot: my R-P-P-R base (joints 1-4) plus any joints the user adds after J4.
+# With no added joints, IK is my closed form. With added joints, the closed form gives a starting
+# guess and damped least squares (DLS) refines it, holding position, tool-down AND gripper yaw.
 import numpy as np
 from src.dh_robot import Joint, rppr
 from src import kinematics as base_k
 
 BASE_HOME = np.array([0.0, 0.90, 0.20, 0.0])
-BASE_V = np.array([np.radians(75), 0.6, 0.5, np.radians(120)])   # joint speed limits
+BASE_V = np.array([np.radians(75), 0.6, 0.5, np.radians(120)])   # yaw, lift, telescope, roll speed limits
 EXTRA_V = {"R": np.radians(120), "P": 0.3}
-TWISTS = [0.0, np.pi / 2, -np.pi / 2]
 MAX_EXTRAS = 4
+LENGTH_RANGE = (0.05, 0.40)
 
 _robot = rppr()
 
@@ -52,39 +52,38 @@ def gripper_yaw(q):
     return np.arctan2(x[1], x[0]) - np.pi / 2
 
 
-# ---------------- editing the chain ----------------
-def add_extra(kind):
+# ---------------- adding joints ----------------
+def make_joint(kind, length, tilted):
+    alpha = np.pi / 2 if tilted else 0.0
+    if kind == "R":   # turns about the current tool axis, carrying a sideways link of this length
+        return Joint("R", 0.0, 0.0, length, alpha, -np.pi, np.pi)
+    # slides along the current tool axis: 0.05 m fixed housing, stroke 0 .. length
+    return Joint("P", 0.0, 0.05, 0.0, alpha, 0.0, length)
+
+
+def add_joint(kind, length, tilted):
     if len(extras()) >= MAX_EXTRAS:
-        raise ValueError(f"at most {MAX_EXTRAS} extra links")
-    if kind == "R":   # turns about the current tool axis, with a 0.15 m sideways link
-        _robot.joints.append(Joint("R", 0.0, 0.0, 0.15, 0.0, -np.pi, np.pi))
-    else:             # slides along the current tool axis, 0.05 m fixed + 0-0.30 m stroke
-        _robot.joints.append(Joint("P", 0.0, 0.05, 0.0, 0.0, 0.0, 0.30))
+        raise ValueError(f"at most {MAX_EXTRAS} added joints")
+    _robot.joints.append(make_joint(kind, length, tilted))
 
 
-def remove_extra():
-    if extras():
-        _robot.joints.pop()
+def update_last(kind, length, tilted):
+    if not extras():
+        raise ValueError("no added joint to update")
+    _robot.joints[-1] = make_joint(kind, length, tilted)
 
 
-def twist_last():
-    if extras():
-        j = _robot.joints[-1]
-        k = int(np.argmin([abs(j.alpha - t) for t in TWISTS]))
-        j.alpha = TWISTS[(k + 1) % 3]
+def remove_last():
+    if not extras():
+        raise ValueError("no added joint to remove")
+    _robot.joints.pop()
 
 
-def resize_last(dl):
-    if extras():
-        j = _robot.joints[-1]
-        if j.kind == "R":
-            j.a = float(np.clip(j.a + dl, 0.0, 0.40))
-        else:
-            j.d = float(np.clip(j.d + dl, 0.0, 0.40))
-
-
-def clear_extras():
-    del _robot.joints[4:]
+def describe(j):
+    axis = "tilted 90" if abs(j.alpha) > 1e-9 else "vertical"
+    if j.kind == "R":
+        return f"revolute, {axis} axis, link {j.a:.2f} m"
+    return f"prismatic, {axis} axis, stroke {j.hi:.2f} m"
 
 
 # ---------------- inverse kinematics ----------------
@@ -95,7 +94,7 @@ def ik(p, yaw=0.0, q_ref=None):
     except ValueError:
         if n() == 4:
             raise
-        base = ref[:4]                      # base alone can't reach it - let DLS use the extras
+        base = ref[:4]                      # base alone can't reach it - let DLS use the added joints
     if n() == 4:
         return base
     return _dls(np.r_[base, ref[4:]], np.asarray(p, float), yaw)

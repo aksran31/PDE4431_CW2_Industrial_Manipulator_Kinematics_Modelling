@@ -1,4 +1,4 @@
-# 3D drawing: robot (stick figure or solid shell), any extra links, gripper, shelves, cubes
+# 3D drawing: robot (stick figure or solid shell), added joints, gripper, shelves, cubes
 import numpy as np
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from config.robot_parameters import PEDESTAL, ARM_BASE, CUBE, OBJECTS, OBJECT_YAW, SHELVES, shelf_yaw
@@ -9,7 +9,7 @@ BG = "#0e1a2b"          # navy background
 PANEL = "#13243a"       # sidebar / panels
 LINE = "#8fb8de"        # pale blue for fixed parts
 SLIDE = "#ffb347"       # amber = prismatic parts
-EXTRA = "#7bd389"       # green = user-added links
+EXTRA = "#7bd389"       # green = joints the user added
 CUBE_COL = {"A": "#ff6b6b", "B": "#4ecdc4", "C": "#c3a6ff"}
 FACES = [(0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6), (0, 2, 6, 4), (1, 3, 7, 5)]
 
@@ -75,12 +75,13 @@ class Scene:
             ax.add_collection3d(pc)
         self.axes_lines = [ax.plot([], [], [], color=c, lw=1.3, zorder=9)[0] for c in ("#ff6b6b", "#7bd389", "#5fa8ff") * 9]
 
-    def draw_shelves(self):
+    def draw_shelves(self, shelves=None):
+        # shelves=None draws the layout in use; a dict draws a preview (e.g. while a slider moves)
         for a in self.shelf_artists:
             a.remove()
         self.shelf_artists = []
         ax = self.ax
-        for name, (x, y, h) in SHELVES.items():
+        for name, (x, y, h) in (shelves or SHELVES).items():
             pc = Poly3DCollection(box((x, y, h - 0.02), (0.30, 0.30, 0.04), shelf_yaw(name)),
                                   facecolor="#3d5a80", edgecolor=LINE, lw=0.5, alpha=0.9, zorder=1)
             ax.add_collection3d(pc)
@@ -102,27 +103,34 @@ class Scene:
             pc.set_zorder(7 if side * x4 @ view > 0 else 5.5)       # far finger behind the cube
         return palm_c - 0.011 * down
 
+    VIEWS = {"3D": (24, -55, "persp"), "TOP": (90, -90, "ortho"), "FRONT": (0, -90, "ortho"), "SIDE": (0, 0, "ortho")}
+
+    def set_view(self, name):
+        el, az, proj = self.VIEWS[name]
+        self.ax.view_init(elev=el, azim=az)
+        self.ax.set_proj_type(proj)
+
     def update(self, q, show_frames=None, cubes=None, grip=0.13):
         show_frames = self.show["frames"] if show_frames is None else show_frames
         F = fk(q)
-        P = [T[:3, 3] for T in F]                    # P[2] arm root, P[3] wrist, P[4] old TCP, P[-1] TCP now
+        P = [T[:3, 3] for T in F]                    # P[2] arm root, P[3] wrist, P[4] J4 frame, P[-1] TCP
         fixed_end = P[2] + ARM_BASE * F[2][:3, 2]
         palm_top = self._gripper(F[-1], grip)
         has_extra = len(F) > 5
         post_end = P[4] if has_extra else palm_top
-        self.column.set_data_3d(*np.column_stack([P[1], P[2]]))
-        self.arm.set_data_3d(*np.column_stack([P[2], fixed_end]))
-        self.tele.set_data_3d(*np.column_stack([fixed_end, P[3]]))
-        self.post.set_data_3d(*np.column_stack([P[3], post_end]))
-        J = np.array([P[1], P[2], fixed_end, P[3]])
-        self.joints.set_data_3d(J[:, 0], J[:, 1], J[:, 2])
-        if has_extra:                                 # user-added links: green, diamonds at their joints
+        if has_extra:                                 # added joints: green links, diamonds at the joints
             E = np.array(P[4:-1] + [palm_top])
             self.extra.set_data_3d(E[:, 0], E[:, 1], E[:, 2])
             Ej = np.array(P[4:-1])
             self.extra_j.set_data_3d(Ej[:, 0], Ej[:, 1], Ej[:, 2])
         else:
             self.extra.set_data_3d([], [], []); self.extra_j.set_data_3d([], [], [])
+        self.column.set_data_3d(*np.column_stack([P[1], P[2]]))
+        self.arm.set_data_3d(*np.column_stack([P[2], fixed_end]))
+        self.tele.set_data_3d(*np.column_stack([fixed_end, P[3]]))
+        self.post.set_data_3d(*np.column_stack([P[3], post_end]))
+        J = np.array([P[1], P[2], fixed_end, P[3]])
+        self.joints.set_data_3d(J[:, 0], J[:, 1], J[:, 2])
         stick = not self.show["shell"]
         for ln in (self.column, self.arm, self.tele, self.post, self.joints):
             ln.set_visible(stick)
