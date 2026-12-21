@@ -3,6 +3,7 @@ import numpy as np
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from config.robot_parameters import PEDESTAL, ARM_BASE, CUBE, OBJECTS, OBJECT_YAW, SHELVES, shelf_yaw
 from src.kinematics import forward_kinematics
+from src.shell import Shell
 
 BG = "#0e1a2b"          # navy background
 LINE = "#8fb8de"        # pale blue for fixed parts
@@ -43,8 +44,8 @@ class Scene:
         self.ax = ax
         style_axes(ax)
         t = np.linspace(0, 2 * np.pi, 120)
-        for r in (0.40, 1.20):                       # reach limits on the floor
-            ax.plot(r * np.cos(t), r * np.sin(t), 0 * t, color=LINE, lw=0.6, ls="--", alpha=0.4)
+        self.rings = [ax.plot(r * np.cos(t), r * np.sin(t), 0 * t, color=LINE, lw=0.6, ls="--", alpha=0.4)[0]
+                      for r in (0.40, 1.20)]          # reach limits on the floor
         for name, (x, y, h) in SHELVES.items():      # shelves face the robot
             ax.add_collection3d(Poly3DCollection(box((x, y, h - 0.02), (0.30, 0.30, 0.04), shelf_yaw(name)),
                                                  facecolor="#3d5a80", edgecolor=LINE, lw=0.5, alpha=0.9, zorder=1))
@@ -66,6 +67,8 @@ class Scene:
         self.joints = ax.plot([], [], [], "o", ms=7, mfc=BG, mec="white", mew=1.5, zorder=8)[0]
         self.trail = ax.plot([], [], [], color="#ff6b6b", lw=0.8, alpha=0.5, zorder=4)[0]
         self.trail_pts = []
+        self.shell = Shell(ax)
+        self.show = dict(frames=True, trail=True, shell=False, rings=True)
         self.palm = Poly3DCollection([], facecolor="#e8eef5", edgecolor="#5b6b7d", lw=0.4, zorder=7)
         self.fingers = [Poly3DCollection([], facecolor="#e8eef5", edgecolor="#5b6b7d", lw=0.4, zorder=7) for _ in range(2)]
         for pc in [self.palm] + self.fingers:
@@ -85,7 +88,8 @@ class Scene:
             pc.set_zorder(7 if side * x4 @ view > 0 else 5.5)
         return palm_c - 0.011 * down                                # top of the palm, where the post ends
 
-    def update(self, q, show_frames=True, cubes=None, grip=0.13):
+    def update(self, q, show_frames=None, cubes=None, grip=0.13):
+        show_frames = self.show["frames"] if show_frames is None else show_frames
         F = forward_kinematics(q)
         P = [T[:3, 3] for T in F]                    # P[2] = arm root, P[3] = wrist, P[4] = TCP
         fixed_end = P[2] + ARM_BASE * F[2][:3, 2]     # z2 points along the arm
@@ -96,9 +100,16 @@ class Scene:
         self.post.set_data_3d(*np.column_stack([P[3], palm_top]))
         J = np.array([P[1], P[2], fixed_end, P[3]])
         self.joints.set_data_3d(J[:, 0], J[:, 1], J[:, 2])
+        stick = not self.show["shell"]
+        for ln in (self.column, self.arm, self.tele, self.post, self.joints):
+            ln.set_visible(stick)
+        self.shell.update(q, self.show["shell"])
+        for r in self.rings:
+            r.set_visible(self.show["rings"])
         self.trail_pts = (self.trail_pts + [P[4]])[-400:]
         T = np.array(self.trail_pts)
         self.trail.set_data_3d(T[:, 0], T[:, 1], T[:, 2])
+        self.trail.set_visible(self.show["trail"])
         if cubes is not None:
             for k, (c, yaw) in cubes.items():
                 self.cubes[k].set_verts(box(c, [CUBE] * 3, yaw))

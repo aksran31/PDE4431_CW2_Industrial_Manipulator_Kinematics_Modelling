@@ -14,13 +14,13 @@ scene = Scene(ax)
 info = fig.text(0.67, 0.93, "", va="top", family="monospace", fontsize=10, color=LINE)
 title = fig.text(0.33, 0.95, "", ha="center", fontsize=13, color="white")
 
-st = dict(q=HOME.copy(), queue=[], frames=True, label="home", paused=False,
+st = dict(q=HOME.copy(), queue=[], label="home", paused=False,
           cubes={k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()}, grip=OPEN, holding=None, last=time.time())
 
 
 def show():
     q = st["q"]
-    tcp = scene.update(q, st["frames"], st["cubes"], st["grip"])
+    tcp = scene.update(q, None, st["cubes"], st["grip"])
     rows = "\n".join(f"  {i}  {np.degrees(t):7.1f}  {d:5.3f}  {a:3.1f}  {np.degrees(al):5.0f}"
                      for i, (t, d, a, al) in enumerate(dh_table(q), 1))
     title.set_text(st["label"] + ("   [paused]" if st["paused"] else ""))
@@ -105,10 +105,32 @@ for i, (name, cb) in enumerate(buttons):
     b.on_clicked(cb)
     widgets.append(b)
 
-chk = CheckButtons(fig.add_axes([0.67, 0.29, 0.12, 0.05], facecolor=BG), ["DH frames"], [True])
-chk.labels[0].set_color(LINE)
-chk.on_clicked(lambda _: (st.update(frames=not st["frames"]), show()))
+VIEWS = [("DH frames", "frames"), ("Trail", "trail"), ("Robot shell", "shell"), ("Reach rings", "rings")]
+chk = CheckButtons(fig.add_axes([0.67, 0.27, 0.13, 0.13], facecolor=BG), [v[0] for v in VIEWS],
+                   [scene.show[k] for _, k in VIEWS])
+for lbl in chk.labels:
+    lbl.set_color(LINE)
+
+
+def toggle(label):
+    key = dict(VIEWS)[label]
+    scene.show[key] = not scene.show[key]
+    show()
+
+
+chk.on_clicked(toggle)
 widgets.append(chk)
+
+
+def clear_trail(_=None):
+    scene.trail_pts = []
+    show()
+
+
+b_clear = Button(fig.add_axes([0.81, 0.35, 0.09, 0.05]), "Clear trail", color="#1f3b57", hovercolor="#3d5a80")
+b_clear.label.set_color("white")
+b_clear.on_clicked(clear_trail)
+widgets.append(b_clear)
 
 timer = fig.canvas.new_timer(interval=int(1000 / FPS))
 timer.add_callback(tick)
