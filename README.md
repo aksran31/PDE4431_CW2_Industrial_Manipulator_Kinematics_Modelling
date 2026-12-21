@@ -108,9 +108,7 @@ The wrist-roll formula comes from the frames. z4 points down, so seen from above
 
 ![Top view with an added joint](docs/top_view_added_joint.png)
 
-![Joint profiles](results/joint_profiles.png)
-
-The plots show position, velocity and acceleration for every joint over the best plan. The velocity curves are smooth bell shapes that start and end at zero and stay inside the dotted speed limits. The base is the joint that sets the pace: its long swings reach its limit, while the other joints have spare speed. The optimiser saves about 5% against the slowest order, because some orders avoid long base swings between the back shelves.
+Running `python analyse.py` saves `results/joint_profiles.png`: position, velocity and acceleration for every joint over the best plan. The velocity curves are smooth bell shapes that start and end at zero and stay inside the dotted speed limits. The base is the joint that sets the pace: its long swings reach its limit, while the other joints have spare speed. The optimiser saves about 5% against the slowest order, because some orders avoid long base swings between the back shelves.
 
 ## 6. How to run
 
