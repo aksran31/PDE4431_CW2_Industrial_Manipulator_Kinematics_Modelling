@@ -71,18 +71,25 @@ The wrist-roll formula comes from the frames. z4 points down, so seen from above
 
 - **Quintic trajectories.** Every joint move follows s = 10t³ − 15t⁴ + 6t⁵, so velocity and acceleration are zero at every start and stop, with no jerks.
 - **Straight vertical descents and lifts.** IK is solved on every frame so the gripper moves exactly straight down onto a cube and straight up off it.
-- **Safe travel height.** Before turning, the arm rises to the higher of its start and end points. If the base will swing past another shelf, it rises above that shelf too, so it never sweeps through one.
+- **Safe travel height.** Before turning, the arm rises to the higher of its start and end points. If it will pass over another shelf, it rises above that shelf too. A shelf only counts if the swing crosses the shelf's actual width at its distance, *and* the arm reaches out far enough to be over its board. So the robot never sweeps through a shelf, but it doesn't climb for shelves it passes in front of.
 - **Joint limits respected.** The base keeps to ±170°. Taking a cube to Shelf 2 (at 158°) means going the long way round, over Shelf 1, as a real robot would.
 - **Joint speed limits.** Yaw 75°/s, lift 0.6 m/s, telescope 0.5 m/s, roll 120°/s. Each move lasts as long as its slowest joint needs, so no joint ever goes over its limit.
 - **Wrist alignment.** The floor cubes lie at 0°, 30° and −40°. The wrist roll lines the gripper up before gripping, then turns the cube square to the shelf before putting it down.
 - **Pick-order optimiser** (`src/optimise.py`). It tries every order of the three cubes and every way of matching cubes to shelves (3! × 3! = 36 plans), and keeps the fastest.
 - **Collision checker** (`src/collision.py`). On every frame, it measures the gap between the arm, wrist post, gripper and held cube, and the shelf boards, shelf posts and floor.
 - **Interactive front panel.** Buttons for each target, the full task and the optimised order, plus a live DH table and joint values.
-- **Control-station interface.** A sidebar with sections for targets, task, view, shelves and extra links; a live top-down mini-map of the workcell; joint gauges showing every joint against its limits; a live DH table; and a status bar that reports what the program checked.
-- **View controls and robot shell.** The view can be switched between the stick figure and a solid robot shell: a pedestal, a mast, a sliding carriage, a boxed arm with a telescope, and a wrist housing. All the shell's faces are in one collection, so they depth-sort correctly as the robot moves. The DH frames, the TCP trail and the reach rings can each be turned on or off, and the trail can be cleared.
-- **Editable shelves.** The user types new x, y, h coordinates for any shelf. Before accepting them, the program checks the basic geometry (reach 0.50–1.10 m, height 0.10–1.45 m, inside the base's angle limit, no overlap with other shelves or the floor cubes). It then re-plans the whole task and runs the collision checker. If anything fails, it keeps the old layout and says why. For example, a tall shelf directly in front of a low one is rejected, because the arm would hit its post.
-- **Extra links after J4.** Up to four revolute or prismatic links can be added to the end of the robot, with an adjustable twist (α = 0°, +90°, −90°) and length. The DH table, gauges and drawing all update, and the program immediately re-plans the task to say whether the new chain can still do it.
-- **Damped least-squares IK for any chain.** With no extra links, IK is the closed form above. With extra links, the closed form gives a starting guess, and damped least squares refines it using the geometric Jacobian, dq = Jᵀ(JJᵀ + λ²I)⁻¹e. The error vector holds position, the tool pointing down, and the gripper's yaw. Links that tilt the tool make "pointing down" impossible, because the base has no pitch joint, and the program reports that rather than faking a pose.
+- **Control-station interface.** The sidebar has three tabs:
+  - **CONTROL:** targets, task, view layers.
+  - **SHELVES:** move the shelves.
+  - **JOINTS:** add joints.
+
+  Alongside it are a live top-down map of the workcell, joint gauges showing every joint against its limits, a live DH table, and a status bar that reports what the program checked.
+- **Run timer and run log.** While a task runs, a timer over the 3D view shows the elapsed motion time against the planned total. When a run finishes or is stopped, it is added to a run log in the CONTROL tab, so runs with different shelf layouts or pick orders can be compared. Paused time doesn't count.
+- **Fixed views.** **3D**, **TOP**, **FRONT** and **SIDE** buttons. The last three use an orthographic projection, like engineering drawings. The 3D view can also be dragged with the mouse.
+- **View layers and robot shell.** The view can be switched between the stick figure and a solid robot shell: a pedestal, a mast, a sliding carriage, a boxed arm with a telescope, and a wrist housing. All the shell's faces are in one collection, so they depth-sort correctly. The DH frames, the TCP trail and the reach rings can each be turned on or off, and the trail can be cleared.
+- **Movable shelves.** Pick a shelf and set it with three sliders, each labelled with its range: angle (−165° to 165°), distance from the robot (0.50–1.10 m) and height (0.10–1.45 m). The shelf previews live in the 3D view and on the map. **Apply** checks that shelves don't overlap each other or the floor cubes, then re-plans the whole task and collision-checks every frame before using the new layout. If anything fails, the old layout stays and the reason is shown. **Defaults** restores the original layout.
+- **Adding joints after J4.** Choose the type (revolute or prismatic), the axis (vertical or tilted 90°) and a length (0.05–0.40 m), then add the joint, update the last one, or remove joints. The DH table, gauges and drawing update. After every change, the program re-plans the task and reports whether the new chain can still do it.
+- **Damped least-squares IK for any chain.** With no added joints, IK is the closed form above. With added joints, the closed form gives a starting guess, and damped least squares refines it using the geometric Jacobian, dq = Jᵀ(JJᵀ + λ²I)⁻¹e. The error vector holds position, the tool pointing down, and the gripper's yaw. A tilted joint makes "pointing down" impossible, because the base has no pitch joint to correct it, and the program reports that rather than faking a pose.
 
 ## 5. Results
 
@@ -97,7 +104,9 @@ The wrist-roll formula comes from the frames. z4 points down, so seen from above
 | Closest approach during travel moves | 185 mm |
 | Peak joint speed vs limit | base 99.8 %, lift 75 %, telescope 42 %, roll 61 % |
 
-![Robot shell with an extra revolute link](docs/shell_extra_link.png)
+![Robot shell view](docs/shell_view.png)
+
+![Top view with an added joint](docs/top_view_added_joint.png)
 
 ![Joint profiles](results/joint_profiles.png)
 
@@ -107,7 +116,7 @@ The plots show position, velocity and acceleration for every joint over the best
 
 ```bash
 pip install -r requirements.txt
-python main.py        # control station: targets, RUN TASK, BEST ORDER, views, shelf editor, extra links
+python main.py        # control station: CONTROL / SHELVES / JOINTS tabs, 3D / TOP / FRONT / SIDE views
 python analyse.py     # optimiser, collision check, joint plots -> results/
 python check_fk.py    # forward kinematics check against the hand formula
 python check_ik.py    # IK for all six targets, checked with FK
@@ -124,8 +133,8 @@ python check_ik.py    # IK for all six targets, checked with FK
 | `src/collision.py` | collision checker |
 | `src/scene.py` | 3D drawing |
 | `src/shell.py` | solid robot shell |
-| `src/dh_robot.py` | general DH joint and chain classes |
-| `src/robot_model.py` | the live robot (base + extra links), closed-form / DLS IK |
+| `src/dh_robot.py` | DH joint and chain classes |
+| `src/robot_model.py` | the live robot (base + added joints), closed-form / DLS IK |
 | `src/plots.py` | joint profile plots |
 | `main.py` | control station interface |
 

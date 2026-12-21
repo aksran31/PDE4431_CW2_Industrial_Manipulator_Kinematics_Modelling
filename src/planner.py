@@ -11,9 +11,10 @@ from src.robot_model import ik as inverse_kinematics, tcp as tcp_position, gripp
 FPS = 30
 CLEAR = 0.18                    # approach height above every pick / place point
 OPEN, CLOSED = 0.13, 0.086      # gap between the fingers (cube is 0.08)
-SWEEP_MARGIN = np.radians(20)   # a shelf counts as "passed" if it is within 20 deg of the swing
+BOARD_HALF_DIAG = 0.22          # half the diagonal of a 0.30 m shelf board, plus a little margin
+GRIPPER_HALF = 0.08             # half the width of the open gripper / a held cube
 
-# joint speed limits (yaw 75 deg/s, lift 0.6 m/s, telescope 0.5 m/s, roll 120 deg/s, extras) live in robot_model
+# joint speed limits (yaw 75 deg/s, lift 0.6 m/s, telescope 0.5 m/s, roll 120 deg/s, added joints) live in robot_model
 V_LINE = 0.45                   # tool speed on straight-line moves (m/s)
 PEAK = 15 / 8                   # a quintic's peak speed is 1.875 x its average speed
 
@@ -48,13 +49,18 @@ def line_move(p0, p1, q_ref, yaw, secs=None):
     return out
 
 
-def safe_height(a0, a1):
-    # highest shelf the base swings past between angles a0 and a1, plus clearance
-    lo, hi = min(a0, a1) - SWEEP_MARGIN, max(a0, a1) + SWEEP_MARGIN
+def safe_height(a0, a1, r_max):
+    # highest shelf the arm really passes over while the base swings from a0 to a1, plus clearance.
+    # A shelf counts only if (1) the swing crosses the shelf's own angular width at its distance and
+    # (2) the arm reaches out far enough (r_max) to be over its board - otherwise it passes in front.
     z = 0.0
     for s, (x, y, h) in SHELVES.items():
-        phi = np.arctan2(y, x)
-        if any(lo <= phi + 2 * np.pi * n <= hi for n in (-1, 0, 1)):
+        r_s, phi = np.hypot(x, y), np.arctan2(y, x)
+        half = np.arctan2(BOARD_HALF_DIAG, r_s) + np.arctan2(GRIPPER_HALF, max(r_max, 0.3))
+        lo, hi = min(a0, a1) - half, max(a0, a1) + half
+        crosses = any(lo <= phi + 2 * np.pi * n <= hi for n in (-1, 0, 1))
+        reaches = r_max + GRIPPER_HALF >= r_s - BOARD_HALF_DIAG
+        if crosses and reaches:
             z = max(z, place_point(s)[2] + CLEAR)
     return z
 
@@ -63,7 +69,8 @@ def transit(q, p_to, yaw_to):
     # rise vertically -> swing/extend at the safe height -> drop vertically
     p_from, yaw_from = tcp_position(q), gripper_yaw(q)
     q_end = inverse_kinematics(p_to, yaw_to, q)                 # where the base will end up
-    z = max(p_from[2], p_to[2], safe_height(q[0], q_end[0]))
+    r_max = max(np.hypot(*p_from[:2]), np.hypot(*p_to[:2]))   # the telescope moves steadily between the two
+    z = max(p_from[2], p_to[2], safe_height(q[0], q_end[0], r_max))
     up, over = p_from.copy(), p_to.copy()
     up[2] = over[2] = z
     path = line_move(p_from, up, q, yaw_from) if z - p_from[2] > 1e-3 else []

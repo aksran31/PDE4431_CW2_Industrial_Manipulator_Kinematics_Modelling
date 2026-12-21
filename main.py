@@ -38,10 +38,12 @@ ax = fig.add_axes([0.205, 0.05, 0.50, 0.85], projection="3d")
 scene = Scene(ax)
 phase = fig.text(0.455, 0.962, "", ha="center", fontsize=12, color=WHITE)
 status = fig.text(0.215, 0.018, "", fontsize=9, color=AMBER, family="monospace")
+timer_text = fig.text(0.698, 0.912, "", ha="right", fontsize=13, color=AMBER, family="monospace", fontweight="bold")
+timer_sub = fig.text(0.698, 0.893, "", ha="right", fontsize=8, color=DIM, family="monospace")
 
 st = dict(q=rm.home(), queue=[], label="home", paused=False, holding=None, grip=OPEN, syncing=False,
           cubes={k: (p.copy(), OBJECT_YAW[k]) for k, p in OBJECTS.items()}, last=time.time(), best=None,
-          sel="1", draft=dict(SHELVES), jtype="R", tilted=False)
+          sel="1", draft=dict(SHELVES), jtype="R", tilted=False, run=None, log=[])
 widgets, pages, tab_buttons = [], {"CONTROL": [], "SHELVES": [], "JOINTS": []}, {}
 page_widgets = {"CONTROL": [], "SHELVES": [], "JOINTS": []}   # widgets switched OFF when their tab is hidden
 page_now = ["CONTROL"]
@@ -172,6 +174,39 @@ def update_gauges(q):
 dh_text = fig.text(0.722, 0.272, "", va="top", family="monospace", fontsize=8.2, color=LINE)
 
 
+def run_elapsed():
+    r = st["run"]
+    return max(0, r["done"] - r["lead"]) / FPS
+
+
+def update_timer():
+    r = st["run"]
+    if r:
+        timer_text.set_text(f"RUN {run_elapsed():5.1f} s / {r['planned']:.1f} s")
+        timer_sub.set_text(r["name"] + ("   [paused]" if st["paused"] else ""))
+    elif st["log"]:
+        last = st["log"][-1]
+        timer_text.set_text(f"LAST RUN {last['sim']:.1f} s")
+        timer_sub.set_text(f"#{last['n']} {last['name']}  ({last['status']})")
+    else:
+        timer_text.set_text(""); timer_sub.set_text("")
+
+
+def finish_run(status_word):
+    r = st["run"]
+    if not r:
+        return
+    real = time.time() - r["wall0"] - r["paused"] - (time.time() - r["pause_t"] if r["pause_t"] else 0)
+    st["log"].append(dict(n=len(st["log"]) + 1, name=r["name"], sim=run_elapsed(), planned=r["planned"],
+                          real=real, status=status_word))
+    st["run"] = None
+    lines = [f"#{e['n']:<2} {e['name']:<14} {e['sim']:5.1f} s" +
+             ("" if e["status"] == "done" else "  stopped") for e in st["log"][-7:]]
+    log_text.set_text("\n".join(lines))
+    say(f"run #{st['log'][-1]['n']} {status_word}: {st['log'][-1]['sim']:.1f} s of motion "
+        f"(took {real:.1f} s on screen)")
+
+
 def show():
     q = st["q"]
     tcp = scene.update(q, None, st["cubes"], st["grip"])
@@ -196,6 +231,7 @@ def show():
                      " i  T  theta(deg)    d(m)   a(m) alpha\n " + "-" * 40 + "\n" + "\n".join(rows) +
                      f"\n\n TCP  x {tcp[0]:6.3f}  y {tcp[1]:6.3f}  z {tcp[2]:6.3f}\n holding: {st['holding'] or '-'}")
     phase.set_text(st["label"] + ("   [paused]" if st["paused"] else ""))
+    update_timer()
     fig.canvas.draw_idle()
 
 
@@ -209,6 +245,10 @@ def tick():
         st["q"], st["label"] = f["q"], f["label"]
         if f["cubes"] is not None:
             st["cubes"], st["grip"], st["holding"] = f["cubes"], f["grip"], f["holding"]
+        if st["run"]:
+            st["run"]["done"] += 1
+    if st["run"] and not st["queue"]:
+        finish_run("done")
     show()
 
 
@@ -217,6 +257,8 @@ def fresh_cubes():
 
 
 def reset(_=None):
+    if st["run"]:
+        finish_run("stopped")
     st.update(q=rm.home(), queue=[], label="home", paused=False, holding=None, grip=OPEN, cubes=fresh_cubes())
     scene.trail_pts = []
     show()
@@ -228,7 +270,8 @@ def task_check():
         frames = plan_task()
         w = check(frames)
         if w["clearance"] <= 0:
-            return False, f"the arm would hit {w['what']}"
+            where = "at the home position" if w["label"] == "home" else f"during '{w['label']}'"
+            return False, f"the arm would hit {w['what']} {where}"
         return True, f"task re-planned ({len(frames) / FPS:.1f} s), no collisions"
     except ValueError as e:
         return False, str(e)
@@ -245,16 +288,22 @@ def target(p, label_, yaw=0.0):
         say(str(e))
 
 
-def start(frames, name):
+def start(frames, name, short):
+    if st["run"]:
+        finish_run("stopped")
     st["cubes"] = fresh_cubes()
     scene.trail_pts = []
     lead = move_to(st["q"], rm.tcp(rm.home()), "moving to start", 0.0, 1.2)
     st["queue"] = lead + [dict(f, label=f"{name} | {f['label']}") for f in frames]
+    st["paused"] = False
+    # the clock covers the task itself (not the short move back to the start pose)
+    st["run"] = dict(name=short, planned=len(frames) / FPS, lead=len(lead), done=0,
+                     wall0=time.time() + len(lead) / FPS, paused=0.0, pause_t=None)
 
 
 def run_task(_=None):
     try:
-        start(plan_task(), "task A->1, B->2, C->3")
+        start(plan_task(), "task A->1, B->2, C->3", "A1 B2 C3")
         say("running the full pick-and-place task")
     except ValueError as e:
         say("can't run the task: " + str(e))
@@ -268,13 +317,21 @@ def run_best(_=None):
         if not plans:
             return say("no order works with this setup")
         t, jobs, frames = plans[0]
-        st["best"] = (frames, f"best order {describe(jobs)} ({t:.1f} s, {len(plans)} plans tried)")
+        short = "best " + " ".join(c + s for c, s in jobs)
+        st["best"] = (frames, f"best order {describe(jobs)} ({t:.1f} s, {len(plans)} plans tried)", short)
     start(*st["best"])
     say(st["best"][1])
 
 
 def pause(_=None):
-    st["paused"] = not st["paused"]; show()
+    st["paused"] = not st["paused"]
+    r = st["run"]
+    if r:                                   # keep paused time out of the on-screen run time
+        if st["paused"]:
+            r["pause_t"] = time.time()
+        elif r["pause_t"]:
+            r["paused"] += time.time() - r["pause_t"]; r["pause_t"] = None
+    show()
 
 
 W, H2, X1, X2 = 0.088, 0.036, 0.012, 0.107
@@ -299,7 +356,9 @@ for lbl in chk.labels:
 chk.on_clicked(lambda name: (scene.show.__setitem__(dict(LAYERS)[name], not scene.show[dict(LAYERS)[name]]), show()))
 widgets.append(chk); on_page(chk.ax, chk)
 btn([0.122, 0.462, 0.073, H2], "Clear trail", lambda e: (scene.trail_pts.clear(), show()))
-label(0.35, "Drag the 3D view with the mouse,\nor use the 3D / TOP / FRONT / SIDE\nbuttons above it.", DIM, va="top")
+header(0.365, "RUN LOG   (motion time per run)")
+log_text = label(0.345, "no runs yet", LINE, 8, family="monospace", va="top")
+label(0.08, "Time = how long the robot's motion\ntakes, set by the joint speed limits.", DIM, 7.8, va="top")
 
 
 # ---------------- SHELVES tab ----------------
